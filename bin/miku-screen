@@ -21,50 +21,62 @@ read -r X Y W H < <(kscreen-doctor -j | jq -r --argjson n "$n" '
 calc() { awk -v X="$X" -v Y="$Y" -v W="$W" -v H="$H" "BEGIN { printf \"%d\", $1 }"; }
 # Positions are relative to the screen's desktop.
 SIDE=$(calc 'H*0.132'); RIGHT=$(calc 'W-W*0.008'); TOP=$(calc 'H*0.03')
-VX=0; VY=$(calc 'H-H*0.486'); VW=$(calc 'W*0.25'); VH=$(calc 'H*0.486')
+VX=0; VY=$(calc 'H-H*0.486'); VW=$(calc 'W*0.25'); VH=$(calc 'H*0.441')   # ends just above the panel
 PX=$(calc 'W-W*0.25-W*0.008'); PY=$(calc 'H*0.479'); PW=$(calc 'W*0.25'); PH=$(calc 'H*0.479')
 FX=$(calc 'W*0.012'); FY=$(calc 'H*0.021'); FW=$(calc 'W*0.43'); FH=$(calc 'H*0.43')
+# Plasma ignores geometry changes made from scripts on desktop widgets, so every Miku widget is
+# re-created at its exact spot with its settings carried over. Two steps, because a widget that is
+# still being removed takes up room and Plasma would push its replacement somewhere else:
+#   1. remember each widget's settings and remove it;  2. add them all back where they belong.
+KEYS='{"org.miku.fetch": ["greeting", "showSwatches"],
+       "org.miku.visualizer": ["bars", "interval", "colors", "smoothing"],
+       "org.miku.player": ["title", "stickerFolder", "showStickers"],
+       "org.miku.gauge": ["kind", "maxMbps", "minKbps", "scale", "interval", "showSticker", "stickerMinMbps", "stickerFolder"]}'
+saved=$(qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
+var keys = $KEYS, out = [];
+desktops().forEach(function (d) {
+  if (d.screen < 0 || d.screen >= screenCount) return;      // leave desktops of unplugged screens alone
+  Object.keys(keys).forEach(function (type) {
+    d.widgets(type).forEach(function (w) {
+      w.currentConfigGroup = ['General'];
+      var cfg = {};
+      keys[type].forEach(function (k) { var v = w.readConfig(k); if (v !== undefined && v !== '') cfg[k] = v; });
+      out.push({ type: type, cfg: cfg });
+      w.remove();
+    });
+  });
+});
+print(JSON.stringify(out));" 2>/dev/null || echo '[]')
+[ -n "$saved" ] || saved='[]'
+sleep 1
 qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
-var X = $X, Y = $Y;
-var target = null;
+var X = $X, Y = $Y, saved = $saved, target = null;
 desktops().forEach(function (d) {
   var g = screenGeometry(d.screen);
   if (!target && d.screen >= 0 && d.screen < screenCount && g.x == X && g.y == Y) target = d;
 });
-// Put a widget at x,y,w,h on the target desktop, carrying its settings across if it has to move.
-function place(f, keys, x, y, w, h) {
-  if (f.d.id == target.id) { f.w.geometry = { x: x, y: y, width: w, height: h }; return; }
-  f.w.currentConfigGroup = ['General'];
-  var cfg = {};
-  keys.forEach(function (k) { cfg[k] = f.w.readConfig(k); });
-  var type = f.w.type;
-  f.w.remove();
-  var n = target.addWidget(type, x, y, w, h);
+function add(item, x, y, w, h) {
+  var n = target.addWidget(item.type, x, y, w, h);
   n.currentConfigGroup = ['General'];
-  for (var k in cfg) if (cfg[k] !== undefined && cfg[k] !== '') n.writeConfig(k, cfg[k]);
+  for (var k in item.cfg) n.writeConfig(k, item.cfg[k]);
   n.reloadConfig();
 }
-function all(type) {
-  var out = [];
-  desktops().forEach(function (d) { d.widgets(type).forEach(function (w) { out.push({ w: w, d: d }); }); });
-  return out;
-}
 if (target) {
-  // Miku Fetch: top-left
-  all('org.miku.fetch').forEach(function (f) { place(f, ['greeting', 'showSwatches'], $FX, $FY, $FW, $FH); });
-  // Miku Visualizer: bottom-left
-  all('org.miku.visualizer').forEach(function (f) { place(f, ['bars', 'interval', 'colors'], $VX, $VY, $VW, $VH); });
-  // Miku Player: bottom-right
-  all('org.miku.player').forEach(function (f) { place(f, ['title', 'stickerFolder', 'showStickers'], $PX, $PY, $PW, $PH); });
-  // Miku Gauge: top-right, in a row: download, upload, pump
+  saved.forEach(function (it) {
+    if (it.type == 'org.miku.fetch')      add(it, $FX, $FY, $FW, $FH);    // top-left
+    if (it.type == 'org.miku.visualizer') add(it, $VX, $VY, $VW, $VH);    // bottom-left
+    if (it.type == 'org.miku.player')     add(it, $PX, $PY, $PW, $PH);    // bottom-right
+  });
+  // Gauges: top-right, in a row (download, upload, pump). One with a sticker is wider:
+  // the sticker sits left of its square gauge.
   var side = $SIDE, order = { download: 0, upload: 1, pump: 2 };
-  var g = all('org.miku.gauge');
-  g.forEach(function (f) { f.w.currentConfigGroup = ['General']; f.kind = f.w.readConfig('kind'); });
-  g.sort(function (a, b) { return (order[a.kind] || 0) - (order[b.kind] || 0); });
-  var x = $RIGHT - side * g.length;
-  g.forEach(function (f) { place(f, ['kind', 'maxMbps', 'minKbps', 'scale', 'interval'], x, $TOP, side, side); x += side; });
-}
-" >/dev/null 2>&1 || true
+  var g = saved.filter(function (it) { return it.type == 'org.miku.gauge'; });
+  g.sort(function (a, b) { return (order[a.cfg.kind] || 0) - (order[b.cfg.kind] || 0); });
+  g.forEach(function (it) { it.w = side * (String(it.cfg.showSticker) == 'true' ? 1.6 : 1); });
+  var x = $RIGHT;
+  g.forEach(function (it) { x -= it.w; });
+  g.forEach(function (it) { add(it, x, $TOP, it.w, side); x += it.w; });
+}" >/dev/null 2>&1 || true
 
 mkdir -p "$(dirname "$STATE")"; echo "$n" > "$STATE"
 echo "Miku desktop moved to screen $n (${W}x${H} at $X,$Y)"

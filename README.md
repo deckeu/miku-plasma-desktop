@@ -58,7 +58,7 @@ This loads the `nct6775` driver at boot and lets the `wheel` group write to `pwm
 
 Right-click a widget → **Configure…**
 
-- **Miku Gauge:** what it shows, "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms)
+- **Miku Gauge:** what it shows, "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms). For download/upload on the desktop, it can also show a **dancing sticker** on its left. The sticker appears above a set speed (default 5 Mb/s), dances faster as the gauge fills (10 % → 200 % speed), and changes every 60–240 s. It uses the same sticker folder as Miku Player.
 - **Miku Visualizer:** number of bars (auto fits the width), refresh interval, glide (lower is snappier, higher is softer), gradient colours
 - **Miku Player:** box title, sticker folder, stickers on or off
 - **Miku Fetch:** greeting text, colour swatches on or off

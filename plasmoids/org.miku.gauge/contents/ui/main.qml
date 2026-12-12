@@ -1,5 +1,7 @@
 import QtQuick
 import QtQuick.Layouts
+import QtCore
+import Qt.labs.folderlistmodel
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
@@ -71,6 +73,49 @@ PlasmoidItem {
         onTriggered: Feed.tick()
     }
 
+    // ---- dancing sticker (desktop network gauges) ----
+    // Shown only while traffic is above the threshold; it dances faster the closer the gauge is
+    // to full (10 % speed when empty → 200 % when full) and changes every 60–240 s.
+    readonly property bool stickerEnabled: Plasmoid.configuration.showSticker && !isPump && !inPanel
+    readonly property bool busyNet: online && bps >= Plasmoid.configuration.stickerMinMbps * 1e6
+    property bool stickerShown: false
+    onBusyNetChanged: {
+        if (busyNet) { stickerHide.stop(); stickerShown = true }
+        else stickerHide.restart()
+    }
+    Timer { id: stickerHide; interval: 2000; onTriggered: root.stickerShown = false }   // no flicker on short dips
+    readonly property real stickerSpeed: 0.1 + 1.9 * Math.max(0, Math.min(1, fraction))
+
+    readonly property url stickerFolder: {
+        var f = Plasmoid.configuration.stickerFolder
+        var home = StandardPaths.writableLocation(StandardPaths.HomeLocation).toString()
+        if (!f) return home + "/.config/miku-desktop/gifs"
+        if (f.indexOf("~/") === 0) return home + f.slice(1)
+        return f.indexOf("file://") === 0 ? f : "file://" + f
+    }
+    FolderListModel {
+        id: stickers
+        folder: root.stickerEnabled ? root.stickerFolder : ""
+        nameFilters: ["*.gif"]
+        showDirs: false
+        onCountChanged: if (root.sticker === "") root.pickSticker()
+    }
+    property string sticker: ""
+    function pickSticker() {
+        if (stickers.count === 0) { sticker = ""; return }
+        var url = sticker, tries = 0
+        while ((url === sticker || url === "") && tries++ < 8)
+            url = stickers.get(Math.floor(Math.random() * stickers.count), "fileUrl").toString()
+        sticker = url
+    }
+    Timer {
+        id: stickerSwap
+        running: root.stickerEnabled
+        repeat: true
+        interval: 60000 + Math.floor(Math.random() * 180001)
+        onTriggered: { root.pickSticker(); interval = 60000 + Math.floor(Math.random() * 180001) }
+    }
+
     // ---- tooltip ----
     toolTipMainText: isPump ? i18n("AIO pump") : kind === "upload" ? i18n("Upload") : i18n("Download")
     toolTipSubText: !online ? i18n("No data: is miku-gauged running?")
@@ -99,11 +144,41 @@ PlasmoidItem {
     }
 
     fullRepresentation: Item {
-        Layout.preferredWidth: Kirigami.Units.gridUnit * 10
+        id: full
+        Layout.preferredWidth: Kirigami.Units.gridUnit * (root.stickerEnabled ? 16 : 10)
         Layout.preferredHeight: Kirigami.Units.gridUnit * 10
         Layout.minimumWidth: Kirigami.Units.gridUnit * 3
         Layout.minimumHeight: Kirigami.Units.gridUnit * 3
-        GaugeView { anchors.fill: parent }
+
+        // With a sticker the gauge sits on the right as a square; the sticker gets the space left of it.
+        readonly property real side: root.stickerEnabled ? Math.min(height, width) : 0
+
+        AnimatedImage {
+            id: dancer
+            visible: opacity > 0
+            opacity: root.stickerEnabled && root.stickerShown && root.sticker !== "" ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 400 } }
+            source: root.stickerEnabled && root.sticker !== "" ? root.sticker : ""
+            anchors.right: gaugeView.left
+            anchors.verticalCenter: gaugeView.verticalCenter
+            anchors.verticalCenterOffset: -full.side * 0.05
+            width: Math.max(0, full.width - full.side)
+            height: full.side * 0.62
+            fillMode: Image.PreserveAspectFit
+            horizontalAlignment: Image.AlignRight
+            playing: visible
+            speed: root.stickerSpeed
+            cache: false
+            smooth: true
+        }
+
+        GaugeView {
+            id: gaugeView
+            anchors.right: parent.right
+            anchors.top: parent.top
+            anchors.bottom: parent.bottom
+            width: root.stickerEnabled ? full.side : parent.width
+        }
     }
 
     component GaugeView: Item {

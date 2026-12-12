@@ -9,6 +9,9 @@ KCM.SimpleKCM {
     property alias cfg_maxMbps: maxSpin.value
     property alias cfg_minKbps: minSpin.value
     property alias cfg_interval: intervalSpin.value
+    property alias cfg_showSticker: stickerBox.checked
+    property alias cfg_stickerMinMbps: stickerMinSpin.value
+    property alias cfg_stickerFolder: stickerFolderField.text
 
     Kirigami.FormLayout {
         QQC2.ComboBox {
@@ -49,6 +52,24 @@ KCM.SimpleKCM {
             id: intervalSpin
             Kirigami.FormData.label: i18n("Refresh every (ms):")
             from: 16; to: 2000; editable: true
+        }
+        QQC2.CheckBox {
+            id: stickerBox
+            Kirigami.FormData.label: i18n("Sticker:")
+            text: i18n("Dancing sticker on the left (desktop only)")
+            enabled: cfg_kind !== "pump"
+        }
+        QQC2.SpinBox {
+            id: stickerMinSpin
+            Kirigami.FormData.label: i18n("Show it above (Mb/s):")
+            enabled: stickerBox.checked && cfg_kind !== "pump"
+            from: 0; to: 100000; editable: true
+        }
+        QQC2.TextField {
+            id: stickerFolderField
+            Kirigami.FormData.label: i18n("Sticker folder:")
+            placeholderText: "~/.config/miku-desktop/gifs"
+            enabled: stickerBox.checked && cfg_kind !== "pump"
         }
     }
 }
