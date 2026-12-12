@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
+import "../code/feed.js" as Feed
 
 PlasmoidItem {
     id: root
@@ -48,39 +49,26 @@ PlasmoidItem {
     readonly property var netText: human(bps)
     readonly property real fraction: !online ? 0 : isPump ? (pump ? pump.pct / 100 : 0) : netFraction(bps)
 
-    // ---- data: one small local request per refresh (keep-alive connection) ----
-    property bool busy: false
-    function poll() {
-        if (busy) return
-        busy = true
-        var x = new XMLHttpRequest()
-        x.onreadystatechange = function () {
-            if (x.readyState !== XMLHttpRequest.DONE) return
-            busy = false
-            if (x.status !== 200) { online = false; return }
-            try {
-                var d = JSON.parse(x.responseText)
-                iface = d.iface || ""
-                pump = d.pump
-                bps = kind === "upload" ? d.up : d.down
-                online = true
-            } catch (e) { online = false }
-        }
-        x.open("GET", api + "/state")
-        x.send()
+    // ---- data: one shared feed for all gauges (see ../code/feed.js) ----
+    function receive(d, ok) {
+        if (!ok || !d) { online = false; return }
+        iface = d.iface || ""
+        pump = d.pump
+        bps = kind === "upload" ? d.up : d.down
+        online = true
     }
-    function post(path) {
-        var x = new XMLHttpRequest()
-        x.open("POST", api + path)
-        x.send()
-        poll()
-    }
+    readonly property int refresh: Math.max(16, Plasmoid.configuration.interval)
+    property int feedId: 0
+    Component.onCompleted: feedId = Feed.subscribe(receive, refresh)
+    Component.onDestruction: Feed.unsubscribe(feedId)
+    onRefreshChanged: Feed.setInterval(feedId, refresh)
+    function post(path) { Feed.post(path) }
     Timer {
-        interval: Math.max(16, Plasmoid.configuration.interval)
+        interval: root.refresh
         running: true
         repeat: true
         triggeredOnStart: true
-        onTriggered: root.poll()
+        onTriggered: Feed.tick()
     }
 
     // ---- tooltip ----

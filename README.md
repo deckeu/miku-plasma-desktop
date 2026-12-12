@@ -20,7 +20,7 @@ Plasma widgets can't read system files, listen to audio or run long commands the
 | `GET /bars?n=N` | the latest cava frame (N bars, 0–1000). cava runs only while a visualizer is asking, and stops 3 s after the last request |
 | `POST /pump/pct/<n>`, `POST /pump/auto` | set the AIO pump speed (never below 50 %) or hand it back to the BIOS curve |
 
-It only listens on localhost.
+It only listens on localhost. All Miku Gauges share one data feed (`contents/code/feed.js`, a QML `.pragma library`, loaded once per Plasma shell). However many gauges you add to the desktop and panel, the service gets one `/state` request per refresh.
 
 ## Requirements
 
