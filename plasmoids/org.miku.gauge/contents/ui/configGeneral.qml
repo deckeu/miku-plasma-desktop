@@ -1,0 +1,54 @@
+import QtQuick
+import QtQuick.Controls as QQC2
+import org.kde.kirigami as Kirigami
+import org.kde.kcmutils as KCM
+
+KCM.SimpleKCM {
+    property string cfg_kind
+    property string cfg_scale
+    property alias cfg_maxMbps: maxSpin.value
+    property alias cfg_minKbps: minSpin.value
+    property alias cfg_interval: intervalSpin.value
+
+    Kirigami.FormLayout {
+        QQC2.ComboBox {
+            id: kindBox
+            Kirigami.FormData.label: i18n("Shows:")
+            textRole: "text"
+            valueRole: "value"
+            model: [ { text: i18n("Download speed"), value: "download" },
+                     { text: i18n("Upload speed"),   value: "upload" },
+                     { text: i18n("AIO pump"),       value: "pump" } ]
+            Component.onCompleted: currentIndex = indexOfValue(cfg_kind)
+            onActivated: cfg_kind = currentValue
+        }
+        QQC2.SpinBox {
+            id: maxSpin
+            Kirigami.FormData.label: i18n("Full at (Mb/s):")
+            enabled: cfg_kind !== "pump"
+            from: 1; to: 100000; stepSize: 10; editable: true
+        }
+        QQC2.SpinBox {
+            id: minSpin
+            Kirigami.FormData.label: i18n("Empty below (kb/s):")
+            enabled: cfg_kind !== "pump"
+            from: 1; to: 1000000; editable: true
+        }
+        QQC2.ComboBox {
+            id: scaleBox
+            Kirigami.FormData.label: i18n("Scale:")
+            enabled: cfg_kind !== "pump"
+            textRole: "text"
+            valueRole: "value"
+            model: [ { text: i18n("Logarithmic (light traffic still visible)"), value: "log" },
+                     { text: i18n("Linear (share of your plan)"), value: "linear" } ]
+            Component.onCompleted: currentIndex = indexOfValue(cfg_scale)
+            onActivated: cfg_scale = currentValue
+        }
+        QQC2.SpinBox {
+            id: intervalSpin
+            Kirigami.FormData.label: i18n("Refresh every (ms):")
+            from: 16; to: 2000; editable: true
+        }
+    }
+}

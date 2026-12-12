@@ -1,0 +1,70 @@
+#!/bin/bash
+# miku-screen <n>|next — move the Miku desktop to a screen (numbered left to right).
+# Moves the Miku Plasma widgets (Miku Fetch, Miku Visualizer, Miku Player, Miku Gauge). Sizes scale with the screen so the layout stays the same.
+set -e
+STATE="$HOME/.cache/miku-desktop/screen"
+n="${1:-}"
+count=$(kscreen-doctor -j | jq '[.outputs[] | select(.enabled)] | length')
+if [ "$n" = next ]; then
+    cur=$(cat "$STATE" 2>/dev/null || echo 1)
+    [[ "$cur" =~ ^[0-9]+$ ]] || cur=1
+    n=$(( cur % count + 1 ))
+fi
+[[ "$n" =~ ^[0-9]+$ ]] || { echo "usage: miku-screen <screen number, left to right> | next"; exit 1; }
+
+read -r X Y W H < <(kscreen-doctor -j | jq -r --argjson n "$n" '
+    [.outputs[] | select(.enabled)] | sort_by(.pos.x) | .[$n - 1] // empty
+    | "\(.pos.x) \(.pos.y) \(.size.width / .scale | floor) \(.size.height / .scale | floor)"')
+[ -n "$X" ] || { echo "no screen $n"; exit 1; }
+
+# Layout as fractions of the screen (tuned on the 2560x1440 monitor).
+calc() { awk -v X="$X" -v Y="$Y" -v W="$W" -v H="$H" "BEGIN { printf \"%d\", $1 }"; }
+# Positions are relative to the screen's desktop.
+SIDE=$(calc 'H*0.132'); RIGHT=$(calc 'W-W*0.008'); TOP=$(calc 'H*0.03')
+VX=0; VY=$(calc 'H-H*0.486'); VW=$(calc 'W*0.25'); VH=$(calc 'H*0.486')
+PX=$(calc 'W-W*0.25-W*0.008'); PY=$(calc 'H*0.479'); PW=$(calc 'W*0.25'); PH=$(calc 'H*0.479')
+FX=$(calc 'W*0.012'); FY=$(calc 'H*0.021'); FW=$(calc 'W*0.43'); FH=$(calc 'H*0.43')
+qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
+var X = $X, Y = $Y;
+var target = null;
+desktops().forEach(function (d) {
+  var g = screenGeometry(d.screen);
+  if (!target && d.screen >= 0 && d.screen < screenCount && g.x == X && g.y == Y) target = d;
+});
+// Put a widget at x,y,w,h on the target desktop, carrying its settings across if it has to move.
+function place(f, keys, x, y, w, h) {
+  if (f.d.id == target.id) { f.w.geometry = { x: x, y: y, width: w, height: h }; return; }
+  f.w.currentConfigGroup = ['General'];
+  var cfg = {};
+  keys.forEach(function (k) { cfg[k] = f.w.readConfig(k); });
+  var type = f.w.type;
+  f.w.remove();
+  var n = target.addWidget(type, x, y, w, h);
+  n.currentConfigGroup = ['General'];
+  for (var k in cfg) if (cfg[k] !== undefined && cfg[k] !== '') n.writeConfig(k, cfg[k]);
+  n.reloadConfig();
+}
+function all(type) {
+  var out = [];
+  desktops().forEach(function (d) { d.widgets(type).forEach(function (w) { out.push({ w: w, d: d }); }); });
+  return out;
+}
+if (target) {
+  // Miku Fetch: top-left
+  all('org.miku.fetch').forEach(function (f) { place(f, ['greeting', 'showSwatches'], $FX, $FY, $FW, $FH); });
+  // Miku Visualizer: bottom-left
+  all('org.miku.visualizer').forEach(function (f) { place(f, ['bars', 'interval', 'colors'], $VX, $VY, $VW, $VH); });
+  // Miku Player: bottom-right
+  all('org.miku.player').forEach(function (f) { place(f, ['title', 'stickerFolder', 'showStickers'], $PX, $PY, $PW, $PH); });
+  // Miku Gauge: top-right, in a row: download, upload, pump
+  var side = $SIDE, order = { download: 0, upload: 1, pump: 2 };
+  var g = all('org.miku.gauge');
+  g.forEach(function (f) { f.w.currentConfigGroup = ['General']; f.kind = f.w.readConfig('kind'); });
+  g.sort(function (a, b) { return (order[a.kind] || 0) - (order[b.kind] || 0); });
+  var x = $RIGHT - side * g.length;
+  g.forEach(function (f) { place(f, ['kind', 'maxMbps', 'minKbps', 'scale', 'interval'], x, $TOP, side, side); x += side; });
+}
+" >/dev/null 2>&1 || true
+
+mkdir -p "$(dirname "$STATE")"; echo "$n" > "$STATE"
+echo "Miku desktop moved to screen $n (${W}x${H} at $X,$Y)"

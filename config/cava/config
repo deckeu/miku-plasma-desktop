@@ -1,0 +1,23 @@
+[general]
+framerate = 60
+bar_width = 3
+bar_spacing = 1
+sensitivity = 110
+
+[input]
+method = pulse
+source = auto
+
+[output]
+method = noncurses
+
+[color]
+gradient = 1
+gradient_color_1 = '#1e6fd9'
+gradient_color_2 = '#2a8fe0'
+gradient_color_3 = '#39c5bb'
+gradient_color_4 = '#86cecb'
+gradient_color_5 = '#d7f5f2'
+
+[smoothing]
+noise_reduction = 77

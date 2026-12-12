@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "KPlugin": {
+        "Id": "org.miku.fetch",
+        "Name": "Miku Fetch",
+        "Description": "Account avatar with fastfetch-style system information",
+        "Icon": "dialog-information",
+        "Category": "System Information",
+        "Authors": [ { "Name": "Miku desktop" } ],
+        "License": "GPL-2.0-or-later",
+        "Version": "1.0",
+        "FormFactors": [ "desktop" ]
+    }
+}

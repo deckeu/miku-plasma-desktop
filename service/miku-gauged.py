@@ -1,0 +1,346 @@
+#!/usr/bin/python3 -I
+"""miku-gauged: tiny local data source for the Miku Gauge Plasma widget.
+
+Samples the network counters (default-route interface) and the AIO pump every 33 ms and
+serves the latest values as JSON on 127.0.0.1 only. It also lets the widget set the pump.
+
+  GET  /state              -> {"iface", "down", "up" (bits/s, 1-second window), "pump": {...}}
+  POST /pump/pct/<n>       -> manual pump speed, never below MIN_PCT
+  POST /pump/auto          -> hand the pump back to the BIOS curve
+  GET  /fetch              -> system info for the Miku Fetch widget (fastfetch data, every 10 s)
+  GET  /bars?n=<count>     -> latest audio visualizer frame (cava, 0-1000 per bar). cava only
+                              runs while a widget keeps asking; it stops 3 s after the last request.
+"""
+import collections, glob, json, os, pwd, re, shutil, subprocess, threading, time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = 47811
+FRAME = 0.033
+WINDOW = 1.0
+CHIP, CH, MIN_PCT = "nct6799", 7, 50
+
+_state = b"{}"
+_fetch = b"[]"
+_lock = threading.Lock()
+
+
+def default_iface():
+    try:
+        for line in open("/proc/net/route").read().splitlines()[1:]:
+            f = line.split()
+            if f[1] == "00000000":
+                return f[0]
+    except OSError:
+        pass
+    return None
+
+
+def counters(iface):
+    try:
+        b = f"/sys/class/net/{iface}/statistics/"
+        return int(open(b + "rx_bytes").read()), int(open(b + "tx_bytes").read())
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def hwmon():
+    for n in glob.glob("/sys/class/hwmon/hwmon*/name"):
+        try:
+            if open(n).read().strip() == CHIP:
+                return os.path.dirname(n)
+        except OSError:
+            pass
+    return None
+
+
+def rd(h, f):
+    try:
+        return int(open(f"{h}/{f}").read().strip())
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def wr(h, f, v):
+    try:
+        with open(f"{h}/{f}", "w") as fh:
+            fh.write(str(v))
+        return True
+    except OSError:
+        return False
+
+
+def pump_state(h):
+    if not h:
+        return None
+    pwm, en, rpm = rd(h, f"pwm{CH}"), rd(h, f"pwm{CH}_enable"), rd(h, f"fan{CH}_input")
+    return {"pct": round((pwm or 0) * 100 / 255), "auto": en != 1, "rpm": rpm or 0, "min": MIN_PCT,
+            "writable": os.access(f"{h}/pwm{CH}", os.W_OK) and os.access(f"{h}/pwm{CH}_enable", os.W_OK)}
+
+
+def sampler():
+    global _state
+    hist, iface, h, slow_at = collections.deque(), None, None, 0.0
+    next_t = time.monotonic()
+    while True:
+        now = time.monotonic()
+        if now >= slow_at:                       # once a second: re-check interface and chip
+            slow_at = now + 1.0
+            new_if = default_iface()
+            if new_if != iface:
+                iface = new_if; hist.clear()
+            h = h or hwmon()
+        c = counters(iface) if iface else None
+        if c:
+            hist.append((now, c[0], c[1]))
+            while len(hist) > 2 and now - hist[0][0] > WINDOW:
+                hist.popleft()
+        else:
+            hist.clear()
+        down = up = 0.0
+        if len(hist) >= 2:
+            dt = max(hist[-1][0] - hist[0][0], 1e-3)
+            down = max(0, hist[-1][1] - hist[0][1]) * 8 / dt
+            up = max(0, hist[-1][2] - hist[0][2]) * 8 / dt
+        data = json.dumps({"iface": iface, "down": round(down), "up": round(up),
+                           "pump": pump_state(h)}, separators=(",", ":")).encode()
+        with _lock:
+            _state = data
+        next_t += FRAME
+        delay = next_t - time.monotonic()
+        if delay > 0:
+            time.sleep(delay)
+        else:
+            next_t = time.monotonic()
+
+
+# ---------------------------------------------------------------- system info (Miku Fetch)
+FF_LAYOUT = os.path.expanduser("~/.config/fastfetch/config.jsonc")      # labels + icons
+FF_DATA = os.path.expanduser("~/.config/miku-desktop/fetch-data.jsonc")  # what to query
+SECTIONS = [("SYSTEM", ["os", "kernel", "uptime", "packages"]),
+            ("SOFTWARE", ["de", "wm", "shell"]),
+            ("HARDWARE", ["cpu", "gpu", "memory", "disk"])]
+
+
+def ff_labels():
+    """Key labels (with their Nerd Font icons) from the user's fastfetch config."""
+    labels = {}
+    try:
+        txt = re.sub(r"^\s*//.*$", "", open(FF_LAYOUT).read(), flags=re.M)
+        for m in json.loads(txt).get("modules", []):
+            if isinstance(m, dict) and "key" in m:
+                labels[m["type"].lower()] = m["key"]
+    except (OSError, ValueError):
+        pass
+    return labels
+
+
+def size(b, unit="GiB"):
+    div = {"GiB": 1 << 30, "TiB": 1 << 40}[unit]
+    return f"{b / div:.2f} {unit}"
+
+
+def uptime(sec):
+    d, r = divmod(int(sec), 86400); h, r = divmod(r, 3600); m = r // 60
+    parts = []
+    if d: parts.append(f"{d} day" + ("s" if d != 1 else ""))
+    if h: parts.append(f"{h} hour" + ("s" if h != 1 else ""))
+    if m or not parts: parts.append(f"{m} min" + ("s" if m != 1 else ""))
+    return ", ".join(parts)
+
+
+def shell_text():
+    try:
+        sh = pwd.getpwuid(os.getuid()).pw_shell
+        name = os.path.basename(sh)
+        out = subprocess.run([sh, "--version"], capture_output=True, text=True, timeout=2).stdout
+        m = re.search(r"(\d+\.\d+(\.\d+)?)", out)
+        return f"{name} {m.group(1)}" if m else name
+    except Exception:
+        return None
+
+
+def fetch_info(shell):
+    try:
+        out = subprocess.run(["/usr/bin/fastfetch", "-c", FF_DATA, "--format", "json"],
+                             capture_output=True, text=True, timeout=10).stdout
+        mods = {m["type"].lower(): m.get("result") for m in json.loads(out) if "result" in m}
+    except Exception:
+        return None
+    v = {}
+    try:
+        o = mods.get("os") or {}
+        v["os"] = f'{o.get("prettyName") or o.get("name")} {o.get("versionID", "")} ({o.get("variant") or "Linux"})'.strip()
+        v["kernel"] = (mods.get("kernel") or {}).get("release")
+        v["uptime"] = uptime((mods.get("uptime") or {}).get("uptime", 0) / 1000)
+        pk = mods.get("packages") or {}
+        names = [("appimage", "appimage"), ("brew", "brew"), ("brewCask", "brew-cask"),
+                 ("flatpakSystem", "flatpak"), ("flatpakUser", "flatpak-user"), ("rpm", "rpm")]
+        v["packages"] = ", ".join(f"{pk[k]} ({n})" for k, n in names if pk.get(k))
+        de = mods.get("de") or {}
+        v["de"] = f'{de.get("prettyName", "")} {de.get("version", "")}'.strip()
+        wm = mods.get("wm") or {}
+        v["wm"] = f'{wm.get("prettyName", "")} ({wm.get("protocolName", "")})' if wm else None
+        v["shell"] = shell
+        c = mods.get("cpu") or {}
+        f = (c.get("frequency") or {}).get("max")
+        v["cpu"] = f'{c.get("cpu")} ({(c.get("cores") or {}).get("logical")})' + (f" @ {f / 1000:.2f} GHz" if f else "")
+        v["gpu"] = [f'{g.get("vendor", "")} {g.get("name", "")} [{g.get("type", "")}]'.strip()
+                    for g in (mods.get("gpu") or [])]
+        mem = mods.get("memory") or {}
+        if mem.get("total"):
+            v["memory"] = f'{size(mem["used"])} / {size(mem["total"])} ({round(mem["used"] * 100 / mem["total"])}%)'
+            v["memory_pct"] = mem["used"] / mem["total"]
+        disks = mods.get("disk") or [{}]
+        # Prefer the disk holding home folders (/var/home on Fedora Atomic, /home elsewhere), else /.
+        rank = {"/var/home": 0, "/home": 1, "/": 2}
+        dk = sorted(disks, key=lambda d: rank.get(d.get("mountpoint"), 9))[0]
+        b = dk.get("bytes") or {}
+        if b.get("total"):
+            v["disk"] = f'{size(b["used"], "TiB")} / {size(b["total"], "TiB")} ({round(b["used"] * 100 / b["total"])}%) - {dk.get("filesystem", "")}'
+            v["disk_pct"] = b["used"] / b["total"]
+    except Exception:
+        pass
+    labels = ff_labels()
+    sections = []
+    for title, keys in SECTIONS:
+        rows = []
+        for k in keys:
+            val = v.get(k)
+            if not val:
+                continue
+            label = labels.get(k, k.upper() if k in ("os", "de", "wm", "cpu") else k.capitalize())
+            if k == "wm" and "wm" not in labels:
+                label = " WM"
+            for i, item in enumerate(val if isinstance(val, list) else [val]):
+                rows.append({"key": label, "value": item, "pct": v.get(k + "_pct")})
+        sections.append({"title": title, "rows": rows})
+    return sections
+
+
+def fetcher():
+    global _fetch
+    shell = shell_text()
+    while True:
+        info = fetch_info(shell)
+        if info is not None:
+            data = json.dumps(info, ensure_ascii=False, separators=(",", ":")).encode()
+            with _lock:
+                _fetch = data
+        time.sleep(10)
+
+
+# ---------------------------------------------------------------- audio bars (Miku Visualizer)
+CAVA = shutil.which("cava") or "/home/linuxbrew/.linuxbrew/bin/cava"
+CAVA_CONF = os.path.expanduser("~/.cache/miku-desktop/cava-raw.conf")
+_bars = b"[]"
+_bars_want = {"n": 0, "at": 0.0}
+
+
+def cava_conf(n):
+    """Same feel as the terminal visualizer (~/.config/cava/config), but raw numbers out."""
+    os.makedirs(os.path.dirname(CAVA_CONF), exist_ok=True)
+    sens, noise = 110, 77
+    try:   # follow the user's sensitivity / smoothing if they change the main cava config
+        txt = open(os.path.expanduser("~/.config/cava/config")).read()
+        m = re.search(r"^\s*sensitivity\s*=\s*(\d+)", txt, re.M); sens = int(m.group(1)) if m else sens
+        m = re.search(r"^\s*noise_reduction\s*=\s*(\d+)", txt, re.M); noise = int(m.group(1)) if m else noise
+    except OSError:
+        pass
+    open(CAVA_CONF, "w").write(f"""[general]
+framerate = 60
+bars = {n}
+sensitivity = {sens}
+[input]
+method = pulse
+source = auto
+[output]
+method = raw
+raw_target = /dev/stdout
+data_format = ascii
+ascii_max_range = 1000
+bar_delimiter = 59
+frame_delimiter = 10
+[smoothing]
+noise_reduction = {noise}
+""")
+
+
+def bars_worker():
+    global _bars
+    proc, running_n = None, 0
+    while True:
+        want_n, idle = _bars_want["n"], time.monotonic() - _bars_want["at"] > 3
+        if proc and (idle or want_n != running_n or proc.poll() is not None):
+            proc.kill(); proc.wait(); proc = None
+            with _lock:
+                _bars = b"[]"
+        if not proc and not idle and want_n > 0:
+            cava_conf(want_n)
+            proc = subprocess.Popen([CAVA, "-p", CAVA_CONF], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+            running_n = want_n
+        if not proc:
+            time.sleep(0.2)
+            continue
+        line = proc.stdout.readline()        # one frame per line, at 60 fps
+        if not line:
+            continue
+        vals = line.decode(errors="ignore").strip().rstrip(";")
+        with _lock:
+            _bars = ("[" + vals.replace(";", ",") + "]").encode()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"                # keep-alive: the widget reuses one connection
+    # Send each reply at once. Without this, headers and body go out as two small packets
+    # and the kernel delays the second by ~40 ms (Nagle + delayed ACK), capping updates at ~24/s.
+    disable_nagle_algorithm = True
+
+    def _send(self, code, body=b"{}"):
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path.startswith("/bars"):
+            m = re.search(r"[?&]n=(\d+)", self.path)
+            _bars_want["n"] = max(2, min(256, int(m.group(1)))) if m else (_bars_want["n"] or 32)
+            _bars_want["at"] = time.monotonic()
+            with _lock:
+                body = _bars
+            self._send(200, body)
+            return
+        if self.path in ("/state", "/fetch"):
+            with _lock:
+                body = _state if self.path == "/state" else _fetch
+            self._send(200, body)
+        else:
+            self._send(404)
+
+    def do_POST(self):
+        n = int(self.headers.get("Content-Length") or 0)
+        if n:
+            self.rfile.read(n)
+        h = hwmon()
+        parts = self.path.strip("/").split("/")
+        ok = False
+        if h and parts[:2] == ["pump", "pct"] and len(parts) == 3 and parts[2].isdigit():
+            pct = max(MIN_PCT, min(100, int(parts[2])))
+            ok = wr(h, f"pwm{CH}_enable", 1) and wr(h, f"pwm{CH}", round(pct * 255 / 100))
+        elif h and parts == ["pump", "auto"]:
+            ok = wr(h, f"pwm{CH}_enable", 5)
+        self._send(200 if ok else 403, json.dumps({"ok": ok}).encode())
+
+    def log_message(self, *a):
+        pass
+
+
+if __name__ == "__main__":
+    threading.Thread(target=sampler, daemon=True).start()
+    threading.Thread(target=fetcher, daemon=True).start()
+    threading.Thread(target=bars_worker, daemon=True).start()
+    ThreadingHTTPServer.daemon_threads = True
+    ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

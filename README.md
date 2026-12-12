@@ -1,0 +1,76 @@
+# Miku Plasma Desktop
+
+A set of teal, Hatsune Miku–themed **KDE Plasma 6 widgets** for the desktop and panel. All of them are drawn by the GPU through Qt Quick. There are no terminal windows or window rules to manage, and everything is placed and resized in Plasma's edit mode.
+
+| Widget | What it shows |
+|---|---|
+| **Miku Fetch** | Your account picture next to fastfetch-style system info (OS, kernel, uptime, packages, DE, WM, shell, CPU, GPUs, memory, disk) and terminal colour swatches |
+| **Miku Visualizer** | Audio spectrum bars (cava) in a blue → teal → white gradient, 60 fps data gliding at your screen's refresh rate |
+| **Miku Player** | Now playing (any MPRIS player, browsers included): title, artist, cover art, a click-to-seek progress bar, controls, volume, and a random dancing sticker per song |
+| **Miku Gauge** | An arc gauge for **download speed**, **upload speed** or an **AIO pump**. It works on the desktop or as a ring in the panel |
+
+## How it works
+
+Plasma widgets can't read system files, listen to audio or run long commands themselves. So a small user service, **`miku-gauged`** (Python, standard library only), does that work and serves the results on `127.0.0.1:47811`:
+
+| Endpoint | Data |
+|---|---|
+| `GET /state` | download/upload bits/s over a 1 s window (default-route interface), pump state; sampled every 33 ms |
+| `GET /fetch` | system info from `fastfetch --format json`, refreshed every 10 s; labels and icons come from your `~/.config/fastfetch/config.jsonc` |
+| `GET /bars?n=N` | the latest cava frame (N bars, 0–1000). cava runs only while a visualizer is asking, and stops 3 s after the last request |
+| `POST /pump/pct/<n>`, `POST /pump/auto` | set the AIO pump speed (never below 50 %) or hand it back to the BIOS curve |
+
+It only listens on localhost.
+
+## Requirements
+
+- KDE Plasma 6 (tested on Plasma 6.8, Qt 6, Wayland)
+- `python3`, `fastfetch`, `cava`, `jq`, `kscreen-doctor`, `qdbus-qt6`, `kpackagetool6`
+- Fonts: **Noto Sans Mono** and **Symbols Nerd Font Mono** for the icons
+- Optional: *Plasma Browser Integration*, so browser players (e.g. Apple Music or YouTube in the browser) show full song info and cover art
+
+## Install
+
+```bash
+git clone https://github.com/deckeu/miku-plasma-desktop.git
+cd miku-plasma-desktop
+./install.sh --add      # --add also places all widgets on your desktop in the default layout
+```
+
+Without `--add`, add them yourself: right-click the desktop or panel → **Add Widgets…** → search **Miku**.
+Run `./install.sh` again to update, and `./uninstall.sh` to remove everything (your configs are kept).
+
+### Stickers
+
+Miku Player shows a random transparent GIF for each song from `~/.config/miku-desktop/gifs/`. None are included: use your own. You can change the folder in the widget's settings.
+
+### AIO pump gauge (optional)
+
+The pump gauge expects a Nuvoton **NCT6799** Super I/O chip with the pump on header 7 (`pwm7`). That's the `AIO_PUMP` header on recent ASUS boards. Change `CHIP` / `CH` at the top of `service/miku-gauged.py` for other boards. To control the pump without root, run once:
+
+```bash
+sudo bash extras/pump-setup.sh
+```
+
+This loads the `nct6775` driver at boot and lets the `wheel` group write to `pwm7` and `pwm7_enable` only. After that, scroll on the gauge to change the speed (±5 %), or right-click for **Quiet 50 % / Normal 70 % / Max 100 % / Auto (BIOS)**. The speed never goes below 50 %.
+
+## Settings
+
+Right-click a widget → **Configure…**
+
+- **Miku Gauge:** what it shows, "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms)
+- **Miku Visualizer:** number of bars (auto fits the width), refresh interval, glide (lower is snappier, higher is softer), gradient colours
+- **Miku Player:** box title, sticker folder, stickers on or off
+- **Miku Fetch:** greeting text, colour swatches on or off
+
+## miku-screen
+
+`miku-screen <n>` moves the whole layout to screen *n* (numbered left to right) and scales it to that screen; `miku-screen next` cycles through screens. Miku Fetch has the same command as **Switch display** in its right-click menu.
+
+## Performance
+
+On a Ryzen 7 9800X3D with a 240 Hz monitor, with all widgets running and music playing: Plasma uses about 29 % of one core, `miku-gauged` about 4 % and cava about 1 %. That's roughly 2 % of the whole CPU. Setting the visualizer's glide to 1 ms saves about 6 % of a core, and the gauges' refresh interval can be raised for less.
+
+## License
+
+GPL-2.0-or-later. Hatsune Miku is a character of Crypton Future Media. This project is fan-made and is not affiliated with Crypton.

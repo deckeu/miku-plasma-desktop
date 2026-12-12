@@ -1,0 +1,37 @@
+import QtQuick
+import QtQuick.Controls as QQC2
+import org.kde.kirigami as Kirigami
+import org.kde.kcmutils as KCM
+
+KCM.SimpleKCM {
+    property alias cfg_bars: barsSpin.value
+    property alias cfg_interval: intervalSpin.value
+    property alias cfg_colors: colorsField.text
+    property alias cfg_smoothing: smoothSpin.value
+    Kirigami.FormLayout {
+        QQC2.SpinBox {
+            id: barsSpin
+            Kirigami.FormData.label: i18n("Bars:")
+            from: 0; to: 256; editable: true
+            textFromValue: function (v) { return v === 0 ? i18n("Auto (fit width)") : String(v) }
+            valueFromText: function (t) { var n = parseInt(t); return isNaN(n) ? 0 : n }
+        }
+        QQC2.SpinBox {
+            id: intervalSpin
+            Kirigami.FormData.label: i18n("Refresh every (ms):")
+            from: 8; to: 200; editable: true
+        }
+        QQC2.SpinBox {
+            id: smoothSpin
+            Kirigami.FormData.label: i18n("Glide (ms):")
+            from: 1; to: 200; editable: true
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.text: i18n("How quickly bars catch up with the music. Lower = snappier, higher = softer.")
+        }
+        QQC2.TextField {
+            id: colorsField
+            Kirigami.FormData.label: i18n("Gradient, bottom to top:")
+            placeholderText: "#1e6fd9,#2a8fe0,#39c5bb,#86cecb,#d7f5f2"
+        }
+    }
+}

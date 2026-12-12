@@ -1,0 +1,13 @@
+[Unit]
+Description=Miku desktop data source (network speed, AIO pump, system info, audio bars) for the Miku Plasma widgets
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/python3 -I %h/.config/miku-desktop/miku-gauged.py
+Restart=on-failure
+RestartSec=2
+Nice=5
+
+[Install]
+WantedBy=graphical-session.target

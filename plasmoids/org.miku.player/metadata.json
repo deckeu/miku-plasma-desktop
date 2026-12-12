@@ -1,0 +1,15 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "KPlugin": {
+        "Id": "org.miku.player",
+        "Name": "Miku Player",
+        "Description": "Now playing with cover art, progress, controls and a dancing sticker",
+        "Icon": "media-playback-start",
+        "Category": "Multimedia",
+        "Authors": [ { "Name": "Miku desktop" } ],
+        "License": "GPL-2.0-or-later",
+        "Version": "1.0",
+        "FormFactors": [ "desktop" ]
+    }
+}

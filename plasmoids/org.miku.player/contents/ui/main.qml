@@ -1,0 +1,292 @@
+import QtQuick
+import QtQuick.Layouts
+import QtCore
+import Qt.labs.folderlistmodel
+import org.kde.plasma.plasmoid
+import org.kde.plasma.core as PlasmaCore
+import org.kde.plasma.private.mpris as Mpris
+import org.kde.kirigami as Kirigami
+
+PlasmoidItem {
+    id: root
+
+    readonly property color teal: "#39c5bb"
+    readonly property color pink: "#f17fa6"
+    readonly property color dim: "#7896a0"
+    readonly property color fg: "#d7f5f2"
+    readonly property string mono: "Noto Sans Mono"
+    readonly property string nerd: "Symbols Nerd Font Mono"
+
+    Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground | PlasmaCore.Types.ConfigurableBackground
+    preferredRepresentation: fullRepresentation
+
+    // ---------------------------------------------------------------- player
+    // Plasma's own player list: it already picks the active player and merges a browser tab
+    // with Plasma Browser Integration's richer entry (title, artist, cover).
+    Mpris.Mpris2Model { id: mpris }
+    readonly property var player: mpris.currentPlayer
+    readonly property bool hasPlayer: player !== null && player !== undefined
+    readonly property bool playing: hasPlayer && player.playbackStatus === Mpris.PlaybackStatus.Playing
+    readonly property string songKey: hasPlayer ? (player.track + "\u0001" + player.artist) : ""
+
+    // ---- steady clock ----
+    // Browser players often report 0/0 or a short looping chunk between real updates.
+    // Real readings (length ≥ 30 s) re-anchor the clock; in between it keeps counting while
+    // playing and holds while paused. A new song restarts at 0:00.
+    property real clockPos: 0
+    property real clockLen: 0
+    property string clockSong: ""
+    property real clockAt: 0
+    function tick() {
+        if (!hasPlayer) return
+        player.updatePosition()
+        var now = Date.now()
+        if (songKey !== clockSong) { clockSong = songKey; clockPos = 0; clockLen = 0; clockAt = now }
+        var p = player.position, l = player.length
+        if (l >= 30e6 && p >= 0 && p <= l) { clockPos = p; clockLen = l }
+        else if (playing) clockPos += (now - clockAt) * 1000
+        clockAt = now
+        if (clockLen > 0) clockPos = Math.min(clockPos, clockLen)
+    }
+    Timer { interval: 250; repeat: true; running: root.hasPlayer; triggeredOnStart: true; onTriggered: root.tick() }
+
+    function fmt(us) {
+        var s = Math.max(0, Math.floor(us / 1e6))
+        var m = Math.floor(s / 60); s = s % 60
+        return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s
+    }
+
+    // ---------------------------------------------------------------- stickers
+    readonly property url stickerFolder: {
+        var f = Plasmoid.configuration.stickerFolder
+        var home = StandardPaths.writableLocation(StandardPaths.HomeLocation).toString()
+        if (!f) return home + "/.config/miku-desktop/gifs"
+        if (f.indexOf("~/") === 0) return home + f.slice(1)
+        return f.indexOf("file://") === 0 ? f : "file://" + f
+    }
+    FolderListModel {
+        id: stickers
+        folder: root.stickerFolder
+        nameFilters: ["*.gif"]
+        showDirs: false
+        onCountChanged: if (root.sticker === "") root.pickSticker()
+    }
+    property string sticker: ""
+    function pickSticker() {
+        if (stickers.count === 0) { sticker = ""; return }
+        var url = sticker, tries = 0
+        while ((url === sticker || url === "") && tries++ < 8)
+            url = stickers.get(Math.floor(Math.random() * stickers.count), "fileUrl").toString()
+        sticker = url
+    }
+    onSongKeyChanged: pickSticker()   // a new random sticker per song, never the same twice
+
+    // ---------------------------------------------------------------- view
+    fullRepresentation: Item {
+        id: view
+        Layout.preferredWidth: Kirigami.Units.gridUnit * 30
+        Layout.preferredHeight: Kirigami.Units.gridUnit * 32
+        Layout.minimumWidth: Kirigami.Units.gridUnit * 14
+        Layout.minimumHeight: Kirigami.Units.gridUnit * 12
+
+        readonly property real px: Math.max(8, Math.min(height / 30, width / 34))
+        readonly property real line: px * 1.4
+        readonly property real pad: px * 0.8
+
+        FontMetrics { id: fm; font.family: root.mono; font.pixelSize: view.px }
+
+        // Scroll anywhere: volume ±5%
+        WheelHandler {
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onWheel: (ev) => { if (root.hasPlayer) root.player.changeVolume(ev.angleDelta.y > 0 ? 0.05 : -0.05, true) }
+        }
+
+        // ---- title box ----
+        Rectangle {
+            id: box
+            x: 0; y: view.line * 0.5
+            width: view.width - (sticker.visible ? sticker.width + view.pad : 0)
+            height: view.line * (root.hasPlayer ? 3.2 : 1.6)
+            color: "transparent"
+            border.color: root.teal
+            border.width: Math.max(1, view.px * 0.12)
+            radius: view.px * 0.4
+
+            // title sitting on the top border, like the terminal frame
+            Rectangle {
+                x: view.px * 1.2; y: -height / 2
+                width: boxTitle.implicitWidth + view.px; height: boxTitle.implicitHeight
+                color: "#0e1a1f"; radius: height / 3; opacity: 0.85
+                Text {
+                    id: boxTitle
+                    anchors.centerIn: parent
+                    text: " " + Plasmoid.configuration.title + " "
+                    color: root.teal; font.bold: true
+                    font.family: root.mono; font.pixelSize: view.px
+                }
+            }
+
+            Column {
+                visible: root.hasPlayer
+                x: view.pad; y: view.line * 0.6
+                width: box.width - view.pad * 2
+                Repeater {
+                    model: [ { icon: "\u{F0386}", label: "TITLE  :", value: root.hasPlayer ? (root.player.track || "Unknown") : "", color: root.fg, bold: true },
+                             { icon: "\u{F0803}", label: "ARTIST :", value: root.hasPlayer ? (root.player.artist || "Unknown") : "", color: root.pink, bold: false } ]
+                    delegate: Row {
+                        required property var modelData
+                        height: view.line
+                        spacing: fm.averageCharacterWidth
+                        Text { text: modelData.icon; color: root.teal; font.family: root.nerd; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
+                        Text { text: modelData.label; color: root.teal; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
+                        Text {
+                            width: box.width - view.pad * 2 - fm.averageCharacterWidth * 13
+                            text: modelData.value; elide: Text.ElideRight
+                            color: modelData.color; font.bold: modelData.bold
+                            font.family: root.mono; font.pixelSize: view.px
+                            height: view.line; verticalAlignment: Text.AlignVCenter
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- dancing sticker, right of the box ----
+        AnimatedImage {
+            id: sticker
+            visible: Plasmoid.configuration.showStickers && root.hasPlayer && root.sticker !== ""
+            source: visible ? root.sticker : ""
+            anchors.right: parent.right
+            y: 0
+            height: box.y + box.height
+            width: height
+            fillMode: Image.PreserveAspectFit
+            horizontalAlignment: Image.AlignRight
+            playing: visible
+            cache: false
+            smooth: true
+        }
+
+        // ---- cover art ----
+        Kirigami.ShadowedImage {
+            id: art
+            visible: root.hasPlayer && root.player.artUrl.toString() !== ""
+            x: view.pad
+            y: box.y + box.height + view.line
+            readonly property real space: view.height - y - view.line * 4.6
+            width: Math.max(0, Math.min(view.width * 0.6, space))
+            height: width
+            radius: view.px * 0.8
+            source: root.hasPlayer ? root.player.artUrl : ""
+            fillMode: Image.PreserveAspectCrop
+            sourceSize: Qt.size(width * 2, height * 2)
+            asynchronous: true
+            MouseArea {     // click the cover: bring the player's window up
+                anchors.fill: parent
+                cursorShape: root.hasPlayer && root.player.canRaise ? Qt.PointingHandCursor : Qt.ArrowCursor
+                onClicked: if (root.hasPlayer && root.player.canRaise) root.player.Raise()
+            }
+        }
+
+        // ---- progress ----
+        Row {
+            id: progressRow
+            visible: root.hasPlayer
+            x: view.pad
+            y: view.height - view.line * 3.6
+            spacing: fm.averageCharacterWidth
+            height: view.line
+            Text { text: root.fmt(root.clockPos); color: root.fg; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
+            Item {
+                id: bar
+                width: view.width - view.pad * 2 - fm.averageCharacterWidth * 12
+                height: view.line
+                readonly property real frac: root.clockLen > 0 ? Math.min(1, root.clockPos / root.clockLen) : 0
+                Rectangle {   // track
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width; height: view.px * 0.45; radius: height / 2
+                    color: Qt.rgba(120 / 255, 150 / 255, 160 / 255, 0.35)
+                }
+                Rectangle {   // played
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width * bar.frac; height: view.px * 0.45; radius: height / 2
+                    color: root.teal
+                    Behavior on width { NumberAnimation { duration: 240 } }
+                }
+                Rectangle {   // knob
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: parent.width * bar.frac - width / 2
+                    width: view.px * 0.5; height: view.px * 1.1; radius: width / 2
+                    color: root.pink
+                    Behavior on x { NumberAnimation { duration: 240 } }
+                }
+                MouseArea {   // click to seek
+                    anchors.fill: parent
+                    enabled: root.hasPlayer && root.player.canSeek && root.clockLen > 0
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: (m) => {
+                        var target = root.clockLen * Math.max(0, Math.min(1, m.x / width))
+                        root.player.position = target
+                        root.clockPos = target; root.clockAt = Date.now()
+                    }
+                }
+            }
+            Text { text: root.clockLen > 0 ? root.fmt(root.clockLen) : "--:--"; color: root.dim; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
+        }
+
+        // ---- status, volume ----
+        Row {
+            visible: root.hasPlayer
+            x: view.pad
+            y: view.height - view.line * 2.4
+            height: view.line
+            spacing: fm.averageCharacterWidth
+            Text { text: root.playing ? "\u{F040A}" : "\u{F03E4}"; color: root.teal; font.family: root.nerd; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
+            Text {
+                width: fm.averageCharacterWidth * 10
+                text: !root.hasPlayer ? "" : root.playing ? "Playing" : root.player.playbackStatus === Mpris.PlaybackStatus.Paused ? "Paused" : "Stopped"
+                color: root.teal; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter
+            }
+            Text { text: "VOL:"; color: root.fg; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
+            Text {
+                text: root.hasPlayer && root.player.volume >= 0 ? Math.round(root.player.volume * 100) + "%" : "n/a"
+                color: root.teal; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter
+            }
+        }
+
+        Rectangle {
+            visible: root.hasPlayer
+            x: view.pad; y: view.height - view.line * 1.25
+            width: view.width - view.pad * 2; height: 1
+            color: root.dim; opacity: 0.6
+        }
+
+        // ---- controls ----
+        Row {
+            visible: root.hasPlayer
+            x: view.pad
+            y: view.height - view.line * 1.1
+            height: view.line
+            spacing: fm.averageCharacterWidth * 2.5
+            Repeater {
+                model: [ { glyph: "\u{F04AE}", tip: "Previous", enabled: root.hasPlayer && root.player.canGoPrevious, act: function () { root.player.Previous() } },
+                         { glyph: root.playing ? "\u{F03E4}" : "\u{F040A}", tip: "Play / Pause", enabled: root.hasPlayer && (root.player.canPlay || root.player.canPause), act: function () { root.player.PlayPause() } },
+                         { glyph: "\u{F04AD}", tip: "Next", enabled: root.hasPlayer && root.player.canGoNext, act: function () { root.player.Next() } },
+                         { glyph: "\u{F075E}", tip: "Volume down", enabled: root.hasPlayer, act: function () { root.player.changeVolume(-0.05, true) } },
+                         { glyph: "\u{F075D}", tip: "Volume up", enabled: root.hasPlayer, act: function () { root.player.changeVolume(0.05, true) } } ]
+                delegate: Text {
+                    required property var modelData
+                    text: modelData.glyph
+                    font.family: root.nerd
+                    font.pixelSize: view.px * 1.25
+                    height: view.line
+                    verticalAlignment: Text.AlignVCenter
+                    opacity: modelData.enabled ? 1 : 0.35
+                    color: hover.hovered && modelData.enabled ? root.pink : root.teal
+                    HoverHandler { id: hover; cursorShape: modelData.enabled ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                    TapHandler { enabled: modelData.enabled; onTapped: modelData.act() }
+                }
+            }
+        }
+    }
+}
