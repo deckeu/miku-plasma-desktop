@@ -73,11 +73,14 @@ PlasmoidItem {
         onTriggered: Feed.tick()
     }
 
-    // ---- dancing sticker (desktop network gauges) ----
-    // Shown only while traffic is above the threshold; it dances faster the closer the gauge is
-    // to full (10 % speed when empty → 200 % when full) and changes every 60–240 s.
-    readonly property bool stickerEnabled: Plasmoid.configuration.showSticker && !isPump && !inPanel
-    readonly property bool busyNet: online && bps >= Plasmoid.configuration.stickerMinMbps * 1e6
+    // ---- dancing sticker (desktop gauges) ----
+    // Network: shown only while traffic is above the Mb/s threshold. Pump: shown while the pump
+    // runs at or above the % threshold (0 = always). It dances faster the fuller the gauge is
+    // (10 % speed when empty → 200 % when full) and changes every 60–240 s.
+    readonly property bool stickerEnabled: Plasmoid.configuration.showSticker && !inPanel
+    readonly property bool busyNet: !online ? false
+                                  : isPump ? (pump !== null && pump !== undefined && pump.pct >= Plasmoid.configuration.stickerMinPct)
+                                  : bps >= Plasmoid.configuration.stickerMinMbps * 1e6
     property bool stickerShown: false
     onBusyNetChanged: {
         if (busyNet) { stickerHide.stop(); stickerShown = true }
