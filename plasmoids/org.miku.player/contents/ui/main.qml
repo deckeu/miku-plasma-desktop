@@ -1,4 +1,5 @@
 import QtQuick
+import QtQml
 import QtQuick.Layouts
 import QtCore
 import Qt.labs.folderlistmodel
@@ -24,7 +25,41 @@ PlasmoidItem {
     // Plasma's own player list: it already picks the active player and merges a browser tab
     // with Plasma Browser Integration's richer entry (title, artist, cover).
     Mpris.Mpris2Model { id: mpris }
-    readonly property var player: mpris.currentPlayer
+
+    // Choose the player ourselves instead of Plasma's pick. A browser can show up twice for one
+    // tab: its own entry (page title, no length, no cover) and Plasma Browser Integration's
+    // (real length, position and artwork). Score every player and keep the richest:
+    //   playing > paused, real timeline (≥ 30 s) > none, cover art > none.
+    // On a tie the current choice stays, so the view doesn't flip between equal players.
+    property var players: []
+    Instantiator {
+        model: mpris
+        delegate: QtObject { required property var container }
+        onObjectAdded: (i, o) => { if (o.container) root.players = root.players.concat([o.container]) }
+        onObjectRemoved: (i, o) => { root.players = root.players.filter(function (c) { return c !== o.container }) }
+    }
+    function score(c) {
+        if (!c) return -1
+        var s = 0
+        if (c.playbackStatus === Mpris.PlaybackStatus.Playing) s += 1000
+        else if (c.playbackStatus === Mpris.PlaybackStatus.Paused) s += 300
+        if (c.length >= 30e6) s += 100
+        if (c.artUrl && c.artUrl.toString() !== "") s += 50
+        if (c.track) s += 5
+        return s
+    }
+    property var player: null
+    function pick() {
+        var top = null, topScore = -1
+        for (var i = 0; i < players.length; i++) {
+            var sc = score(players[i])
+            if (sc > topScore) { top = players[i]; topScore = sc }
+        }
+        if (player && players.indexOf(player) >= 0 && score(player) >= topScore) return   // keep on a tie
+        player = top || mpris.currentPlayer || null
+    }
+    onPlayersChanged: pick()
+    Timer { interval: 500; repeat: true; running: true; triggeredOnStart: true; onTriggered: root.pick() }
     readonly property bool hasPlayer: player !== null && player !== undefined
     readonly property bool playing: hasPlayer && player.playbackStatus === Mpris.PlaybackStatus.Playing
     readonly property string songKey: hasPlayer ? (player.track + "\u0001" + player.artist) : ""
