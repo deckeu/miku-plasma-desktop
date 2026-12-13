@@ -10,6 +10,7 @@ KCM.SimpleKCM {
     property alias cfg_smoothing: smoothSpin.value
     property alias cfg_showSticker: stickerBox.checked
     property alias cfg_stickerFolder: stickerFolderField.text
+    property string cfg_stickerWhen
     property alias cfg_stickerOpacity: opacitySlider.value
     property alias cfg_stickerBrightness: brightSlider.value
     Kirigami.FormLayout {
@@ -40,7 +41,20 @@ KCM.SimpleKCM {
         QQC2.CheckBox {
             id: stickerBox
             Kirigami.FormData.label: i18n("Sticker:")
-            text: i18n("Dancing sticker behind the bars while music plays")
+            text: i18n("Dancing sticker behind the bars")
+        }
+        QQC2.ComboBox {
+            id: whenBox
+            Kirigami.FormData.label: i18n("Show it:")
+            enabled: stickerBox.checked
+            textRole: "text"
+            valueRole: "value"
+            model: [ { text: i18n("During any playback"), value: "playback" },
+                     { text: i18n("Only when music is playing"), value: "music" } ]
+            Component.onCompleted: currentIndex = Math.max(0, indexOfValue(cfg_stickerWhen))
+            onActivated: cfg_stickerWhen = currentValue
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.text: i18n("Music services count as music. For YouTube, the video's own category decides (Music or not). Elsewhere, clues in the title and channel are used.")
         }
         QQC2.TextField {
             id: stickerFolderField

@@ -11,7 +11,7 @@ serves the latest values as JSON on 127.0.0.1 only. It also lets the widget set 
   GET  /bars?n=<count>     -> latest audio visualizer frame (cava, 0-1000 per bar). cava only
                               runs while a widget keeps asking; it stops 3 s after the last request.
 """
-import collections, glob, json, os, pwd, re, shutil, subprocess, threading, time
+import collections, glob, json, os, pwd, re, urllib.parse, shutil, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 47811
@@ -290,6 +290,114 @@ def bars_worker():
             _bars = ("[" + vals.replace(";", ",") + "]").encode()
 
 
+# ---------------------------------------------------------------- song or video?
+# GET /media?title=<track>  →  {"music": true|false, "why": "..."}
+# Finds the MPRIS player playing that title, then decides:
+#   music services by web address (YouTube Music, Apple Music, Spotify...) → song;
+#   YouTube videos → YouTube's own category for that video ("Music" or not), fetched once;
+#   everything else → clues in the title/channel/length, or the app being a music player.
+MUSIC_HOSTS = ("music.youtube.com", "music.apple.com", "spotify.com", "soundcloud.com",
+               "bandcamp.com", "deezer.com", "tidal.com", "music.amazon.", "pandora.com")
+MUSIC_APPS = ("elisa", "strawberry", "rhythmbox", "clementine", "amarok", "lollypop", "audacious",
+              "cmus", "mpd", "cider", "spotify", "tauon", "quod libet", "deadbeef", "juk",
+              "g4music", "gapless", "amberol", "harmonoid", "musicpod", "tidal", "deezer")
+SONG_TITLE = re.compile(r"official\s*(music\s*)?(video|audio|visuali[sz]er|lyric)|\blyrics?\b|\(audio\)|"
+                        r"\bft\.|\bfeat\.|\bremix\b|\bcover\b|\bacoustic\b|\binstrumental\b|\bkaraoke\b|"
+                        r"\bm/?v\b|\bost\b|\bopening\b|\bending\b|\bvocaloid\b|\bnightcore\b", re.I)
+SONG_CHANNEL = re.compile(r"(-\s*topic|vevo|records|music|official)$", re.I)
+_media_cache = {}
+
+
+def _players():
+    out = []
+    try:
+        names = subprocess.run(["busctl", "--user", "list", "--no-legend"], capture_output=True,
+                               text=True, timeout=3).stdout.split()
+    except Exception:
+        return out
+    for n in names:
+        if not n.startswith("org.mpris.MediaPlayer2."):
+            continue
+        def prop(iface, p):
+            try:
+                r = subprocess.run(["busctl", "--user", "-j", "get-property", n, "/org/mpris/MediaPlayer2",
+                                    iface, p], capture_output=True, text=True, timeout=3)
+                return json.loads(r.stdout)["data"]
+            except Exception:
+                return None
+        md = prop("org.mpris.MediaPlayer2.Player", "Metadata") or {}
+        g = lambda k: (md.get(k) or {}).get("data")
+        artist = g("xesam:artist")
+        out.append({"title": str(g("xesam:title") or ""), "url": str(g("xesam:url") or ""),
+                    "artist": ", ".join(artist) if isinstance(artist, list) else str(artist or ""),
+                    "length": int(g("mpris:length") or 0),
+                    "identity": str(prop("org.mpris.MediaPlayer2", "Identity") or ""),
+                    "status": str(prop("org.mpris.MediaPlayer2.Player", "PlaybackStatus") or "")})
+    return out
+
+
+def _youtube_category(vid):
+    try:
+        r = subprocess.run(["curl", "-s", "-m", "8", "-A", "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0",
+                            "-H", "Accept-Language: en", "-b", "SOCS=CAI",
+                            "https://www.youtube.com/watch?v=" + vid], capture_output=True, text=True, timeout=10)
+        m = re.search(r'"category":"([^"]*)"', r.stdout)
+        return m.group(1) if m else None
+    except Exception:
+        return None
+
+
+def _clues(p):
+    t, a, sec = p["title"], p["artist"], p["length"] / 1e6
+    if SONG_TITLE.search(t) or SONG_TITLE.search(a):
+        return True, "title"
+    if a and SONG_CHANNEL.search(a.strip()):
+        return True, "channel"
+    if re.search(r"\S\s+[-–—]\s+\S", t) and 60 <= sec <= 480:
+        return True, "Artist - Song, song length"
+    return False, "no song clues"
+
+
+def media_kind(title):
+    ps = _players()
+    pick = None
+    for p in ps:                                    # the player showing this title, richest first
+        if title and (p["title"] == title or title in p["title"]):
+            if pick is None or (p["url"] and not pick["url"]) or (p["length"] and not pick["length"]):
+                pick = p
+    if pick is None:
+        pick = next((p for p in ps if p["status"] == "Playing"), None)
+    if pick is None:
+        return {"music": None, "why": "no player"}
+    key = pick["url"] or (pick["identity"] + "\x01" + pick["title"])
+    if key in _media_cache:
+        return _media_cache[key]
+    url, ident = pick["url"], pick["identity"].lower()
+    m = re.match(r"^[a-z]+://([^/:?#]+)(/[^?#]*)?", url, re.I)
+    host = m.group(1).lower() if m else ""
+    path = (m.group(2) or "") if m else ""
+    res = None
+    if host:
+        if any(host == h or host.endswith("." + h) or (h.endswith(".") and h in host) for h in MUSIC_HOSTS):
+            podcast = "spotify.com" in host and ("/episode/" in path or "/show/" in path)
+            res = {"music": not podcast, "why": "podcast" if podcast else "music service"}
+        elif host.endswith("youtube.com") or host == "youtu.be":
+            vid = re.search(r"[?&]v=([\w-]{6,})", url) or re.search(r"youtu\.be/([\w-]{6,})", url) \
+                  or re.search(r"/shorts/([\w-]{6,})", url)
+            cat = _youtube_category(vid.group(1)) if vid else None
+            if cat:
+                res = {"music": cat == "Music", "why": "YouTube category: " + cat}
+    elif any(a in ident for a in MUSIC_APPS):
+        res = {"music": True, "why": "music app"}
+    if res is None:
+        music, why = _clues(pick)
+        res = {"music": music, "why": why}
+    _media_cache[key] = res
+    if len(_media_cache) > 500:
+        _media_cache.pop(next(iter(_media_cache)))
+    return res
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"                # keep-alive: the widget reuses one connection
     # Send each reply at once. Without this, headers and body go out as two small packets
@@ -312,6 +420,11 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 body = _bars
             self._send(200, body)
+            return
+        if self.path.startswith("/media"):
+            m = re.search(r"[?&]title=([^&]*)", self.path)
+            title = urllib.parse.unquote(m.group(1)) if m else ""
+            self._send(200, json.dumps(media_kind(title)).encode())
             return
         if self.path in ("/state", "/fetch"):
             with _lock:

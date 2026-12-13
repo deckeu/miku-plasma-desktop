@@ -102,6 +102,30 @@ PlasmoidItem {
         player = top || mpris.currentPlayer || null
     }
     onPlayersChanged: checkPlayback()
+
+    // Song or video? Asked from miku-gauged once per track (it checks the service, YouTube's own
+    // category, or clues in the title). Only needed when the sticker is set to "music only".
+    readonly property bool musicOnly: Plasmoid.configuration.stickerWhen === "music"
+    readonly property string track: player ? String(player.track || "") : ""
+    property bool isMusic: false
+    property string askedFor: ""
+    function askKind() {
+        if (!musicOnly || !track) { isMusic = false; askedFor = ""; return }
+        if (askedFor === track) return
+        askedFor = track
+        var want = track
+        var x = new XMLHttpRequest()
+        x.onreadystatechange = function () {
+            if (x.readyState !== XMLHttpRequest.DONE || want !== root.track) return
+            try { root.isMusic = JSON.parse(x.responseText).music === true } catch (e) { root.isMusic = false }
+        }
+        x.open("GET", api + "/media?title=" + encodeURIComponent(want))
+        x.send()
+    }
+    Timer { id: kindDelay; interval: 800; onTriggered: root.askKind() }   // let the metadata settle
+    onTrackChanged: { isMusic = false; kindDelay.restart() }
+    onMusicOnlyChanged: { askedFor = ""; kindDelay.restart() }
+    readonly property bool stickerWanted: playing && (!musicOnly || isMusic)
     Timer { interval: 500; repeat: true; running: Plasmoid.configuration.showSticker; triggeredOnStart: true; onTriggered: root.checkPlayback() }
 
     readonly property url stickerFolder: {
@@ -166,7 +190,7 @@ PlasmoidItem {
             readonly property real setBrightness: Math.max(-100, Math.min(100, Plasmoid.configuration.stickerBrightness)) / 100
             layer.enabled: setBrightness !== 0
             layer.effect: MultiEffect { brightness: dancer.setBrightness }
-            opacity: Plasmoid.configuration.showSticker && root.playing && root.sticker !== "" ? setOpacity : 0
+            opacity: Plasmoid.configuration.showSticker && root.stickerWanted && root.sticker !== "" ? setOpacity : 0
             Behavior on opacity { NumberAnimation { duration: 400 } }
             visible: opacity > 0.001
             playing: visible
