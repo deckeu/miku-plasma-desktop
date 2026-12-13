@@ -25,6 +25,7 @@ done
 say "Data service (miku-gauged)"
 mkdir -p ~/.config/miku-desktop/gifs ~/.config/systemd/user
 install -m 755 service/miku-gauged.py ~/.config/miku-desktop/miku-gauged.py
+install -m 644 extras/internet-counter-setup.sh extras/miku-netcount.py ~/.config/miku-desktop/   # optional, run with sudo
 install -m 644 config/fastfetch/fetch-data.jsonc ~/.config/miku-desktop/fetch-data.jsonc
 install -m 644 service/miku-gauged.service ~/.config/systemd/user/miku-gauged.service
 systemctl --user daemon-reload

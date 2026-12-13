@@ -43,6 +43,22 @@ def counters(iface):
         return None
 
 
+# Internet-only totals, kept by the optional root helper miku-netcount (extras/internet-counter-
+# setup.sh): bytes exchanged with addresses outside the local network. None when not installed
+# or not running (the file is rewritten ten times a second; older than 2 s counts as stopped).
+NETCOUNT = "/run/miku-net/counters"
+
+
+def internet_counters():
+    try:
+        if time.time() - os.stat(NETCOUNT).st_mtime > 2:
+            return None
+        rx, tx = open(NETCOUNT).read().split()[:2]
+        return int(rx), int(tx)
+    except (OSError, ValueError):
+        return None
+
+
 def hwmon():
     for n in glob.glob("/sys/class/hwmon/hwmon*/name"):
         try:
@@ -80,6 +96,7 @@ def pump_state(h):
 def sampler():
     global _state
     hist, iface, h, slow_at = collections.deque(), None, None, 0.0
+    ihist = collections.deque()                  # same, for the internet-only counters
     next_t = time.monotonic()
     while True:
         now = time.monotonic()
@@ -96,12 +113,26 @@ def sampler():
                 hist.popleft()
         else:
             hist.clear()
+        ic = internet_counters()
+        if ic:
+            if ihist and (ic[0] < ihist[-1][1] or ic[1] < ihist[-1][2]):
+                ihist.clear()                    # helper restarted: counters began again at 0
+            ihist.append((now, ic[0], ic[1]))
+            while len(ihist) > 2 and now - ihist[0][0] > WINDOW:
+                ihist.popleft()
+        else:
+            ihist.clear()
+        inet = None
+        if ic and len(ihist) >= 2:
+            dt = max(ihist[-1][0] - ihist[0][0], 1e-3)
+            inet = {"down": round(max(0, ihist[-1][1] - ihist[0][1]) * 8 / dt),
+                    "up": round(max(0, ihist[-1][2] - ihist[0][2]) * 8 / dt)}
         down = up = 0.0
         if len(hist) >= 2:
             dt = max(hist[-1][0] - hist[0][0], 1e-3)
             down = max(0, hist[-1][1] - hist[0][1]) * 8 / dt
             up = max(0, hist[-1][2] - hist[0][2]) * 8 / dt
-        data = json.dumps({"iface": iface, "down": round(down), "up": round(up),
+        data = json.dumps({"iface": iface, "down": round(down), "up": round(up), "inet": inet,
                            "pump": pump_state(h)}, separators=(",", ":")).encode()
         with _lock:
             _state = data

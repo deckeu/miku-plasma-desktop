@@ -16,5 +16,6 @@
     <entry name="stickerSide" type="String"><default>left</default></entry>
     <entry name="stickerOpacity" type="Int"><default>100</default></entry>
     <entry name="stickerBrightness" type="Int"><default>0</default></entry>
+    <entry name="traffic" type="String"><default>all</default></entry>
   </group>
 </kcfg>

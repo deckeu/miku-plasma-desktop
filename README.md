@@ -58,11 +58,23 @@ sudo bash extras/pump-setup.sh
 
 This loads the `nct6775` driver at boot and lets the `wheel` group write to `pwm7` and `pwm7_enable` only. After that, scroll on the gauge to change the speed (±5 %), or right-click for **Quiet 50 % / Normal 70 % / Max 100 % / Auto (BIOS)**. The speed never goes below 50 %.
 
+### Internet-only network gauges (optional)
+
+By default the Download/Upload gauges count everything on the network card, including traffic that stays at home (a NAS, other PCs, the router or a Starlink dish). To count only traffic to and from the internet, run once:
+
+```bash
+sudo bash extras/internet-counter-setup.sh
+```
+
+This installs a small system service, `miku-netcount`. It keeps two nftables byte counters for traffic with addresses outside your local network, and writes them to `/run/miku-net/counters`. Local network here means private IPv4 ranges, carrier-grade NAT, link-local and multicast, unique-local IPv6, and your own IPv6 /64s. No packet is dropped, changed or logged. Then choose **Count: Internet only** in a gauge's settings. Remove it with `sudo bash extras/internet-counter-setup.sh --remove`.
+
+With a VPN, traffic is counted twice: once inside the tunnel and once as the encrypted tunnel itself.
+
 ## Settings
 
 Right-click a widget → **Configure…**
 
-- **Miku Gauge:** what it shows, "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms). On the desktop, it can also show a **dancing sticker** on its left or right (your choice). For download/upload the sticker appears above a set speed (default 5 Mb/s); for the pump, above a set pump % (default: always), dances faster as the gauge fills (10 % → 200 % speed), and changes every 60–240 s. It uses the same sticker folder as Miku Player. Its opacity and brightness can be adjusted.
+- **Miku Gauge:** what it shows, what to count (all traffic, or internet only once set up), "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms). On the desktop, it can also show a **dancing sticker** on its left or right (your choice). For download/upload the sticker appears above a set speed (default 5 Mb/s); for the pump, above a set pump % (default: always), dances faster as the gauge fills (10 % → 200 % speed), and changes every 60–240 s. It uses the same sticker folder as Miku Player. Its opacity and brightness can be adjusted.
 - **Miku Visualizer:** what to visualize (all sound output, or only the playback selected in Miku Player), number of bars (auto fits the width), refresh interval, glide (lower is snappier, higher is softer), gradient colours, bar opacity, and a **dancing sticker** behind the bars. The sticker is full height and keeps its proportions, shows during playback (or, if you choose, only when music is playing), follows the playback speed, and changes every 60–240 s. Its opacity and brightness can be adjusted.
 - **Miku Player:** box title, sticker folder, stickers on or off, sticker opacity and brightness. With several playbacks, the ‹ 1/3 › arrows switch between them (click the counter to go back to automatic)
 - **Miku Fetch:** greeting text, colour swatches on or off

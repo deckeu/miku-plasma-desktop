@@ -53,11 +53,15 @@ PlasmoidItem {
     readonly property real fraction: !online ? 0 : isPump ? (pump ? pump.pct / 100 : 0) : netFraction(bps)
 
     // ---- data: one shared feed for all gauges (see ../code/feed.js) ----
+    property bool internetOnly: false        // true while showing internet-only traffic
     function receive(d, ok) {
         if (!ok || !d) { online = false; return }
         iface = d.iface || ""
         pump = d.pump
-        bps = kind === "upload" ? d.up : d.down
+        // "Internet only" uses the root helper's counters when it runs; otherwise all traffic.
+        var useInet = Plasmoid.configuration.traffic === "internet" && d.inet
+        internetOnly = !!useInet
+        bps = useInet ? (kind === "upload" ? d.inet.up : d.inet.down) : (kind === "upload" ? d.up : d.down)
         online = true
     }
     readonly property int refresh: Math.max(16, Plasmoid.configuration.interval)
@@ -126,6 +130,9 @@ PlasmoidItem {
                   : isPump ? (pump ? i18n("%1 RPM, %2% %3", pump.rpm, pump.pct, pump.auto ? i18n("auto (BIOS)") : i18n("manual"))
                                    : i18n("Pump not found"))
                   : netText[0] + " " + netText[1] + (iface ? "  ·  " + iface : "")
+                    + (internetOnly ? "  ·  " + i18n("internet only")
+                       : Plasmoid.configuration.traffic === "internet" ? "  ·  " + i18n("all traffic (internet counter not set up)")
+                       : "")
 
     // ---- pump presets in the right-click menu ----
     Plasmoid.contextualActions: [
@@ -208,7 +215,7 @@ PlasmoidItem {
                     : (root.inPanel ? root.netText[1].charAt(0) : root.netText[1])
             labelText: root.isPump ? (root.pump ? root.pump.pct + "%  " + (root.pump.auto ? "AUTO" : "MANUAL") : "no pump")
                      : root.kind === "upload" ? "UPLOAD" : "DOWNLOAD"
-            footText: root.isPump ? "PUMP" : root.iface
+            footText: root.isPump ? "PUMP" : (root.internetOnly ? "internet" : root.iface)
         }
 
         // Pump: scroll to change speed in 5% steps (right-click still opens the menu).

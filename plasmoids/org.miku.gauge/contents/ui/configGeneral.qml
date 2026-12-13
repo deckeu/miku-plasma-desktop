@@ -4,6 +4,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
 
 KCM.SimpleKCM {
+    property string cfg_traffic
     property alias cfg_stickerOpacity: opacitySlider.value
     property alias cfg_stickerBrightness: brightSlider.value
     property string cfg_kind
@@ -28,6 +29,19 @@ KCM.SimpleKCM {
                      { text: i18n("AIO pump"),       value: "pump" } ]
             Component.onCompleted: currentIndex = indexOfValue(cfg_kind)
             onActivated: cfg_kind = currentValue
+        }
+        QQC2.ComboBox {
+            id: trafficBox
+            Kirigami.FormData.label: i18n("Count:")
+            enabled: cfg_kind !== "pump"
+            textRole: "text"
+            valueRole: "value"
+            model: [ { text: i18n("All traffic on the network card"), value: "all" },
+                     { text: i18n("Internet only (not the local network)"), value: "internet" } ]
+            Component.onCompleted: currentIndex = Math.max(0, indexOfValue(cfg_traffic))
+            onActivated: cfg_traffic = currentValue
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.text: i18n("\"Internet only\" needs the one-time setup: sudo bash ~/.config/miku-desktop/internet-counter-setup.sh. Until then, all traffic is shown.")
         }
         QQC2.SpinBox {
             id: maxSpin
