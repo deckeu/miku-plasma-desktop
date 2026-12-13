@@ -41,10 +41,15 @@ Nothing depends on specific hardware, except the pump gauge (see below): the net
 ```bash
 git clone https://github.com/deckeu/miku-plasma-desktop.git
 cd miku-plasma-desktop
-./install.sh --add      # --add also places all widgets on your desktop in the default layout
+./install.sh
 ```
 
-Without `--add`, add them yourself: right-click the desktop or panel → **Add Widgets…** → search **Miku**.
+At the end it asks how to start:
+
+1. **Default layout:** puts the widgets on your desktop, already arranged (system info top-left, gauges top-right, visualizer bottom-left, player bottom-right).
+2. **Start from scratch** (the default): leaves the desktop as it is. Add the widgets yourself: right-click the desktop or panel → **Add Widgets…** → search **Miku**, then arrange them in edit mode.
+
+If Miku widgets are already on the desktop, it warns that the default layout would move them. To skip the question, use `./install.sh --add` (default layout) or `./install.sh --no-add` (leave the desktop alone).
 Run `./install.sh` again to update, and `./uninstall.sh` to remove everything (your configs are kept).
 
 ### Stickers

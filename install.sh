@@ -1,7 +1,8 @@
 #!/bin/bash
 # Install the Miku Plasma desktop widgets for the current user.
-#   ./install.sh          install / update widgets, data service, configs and miku-screen
-#   ./install.sh --add    also put the widgets on your desktop in the default layout
+#   ./install.sh            install / update everything, then ask whether to place the widgets
+#   ./install.sh --add      ... and place them in the default layout without asking
+#   ./install.sh --no-add   ... and leave the desktop as it is without asking
 set -e
 cd "$(dirname "$0")"
 say() { printf '\033[1;38;2;57;197;187m==>\033[0m %s\n' "$*"; }
@@ -43,7 +44,35 @@ say "miku-screen"
 mkdir -p ~/.local/bin
 install -m 755 bin/miku-screen ~/.local/bin/miku-screen
 
-if [ "${1:-}" = "--add" ]; then
+# Place the widgets? Ask, unless told on the command line (or there is no one to ask).
+place=""
+case "${1:-}" in
+    --add)    place=yes ;;
+    --no-add) place=no ;;
+esac
+if [ -z "$place" ]; then
+    if [ -t 0 ]; then
+        have=$(qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript '
+var n = 0; desktops().forEach(function (d) { ["org.miku.fetch", "org.miku.visualizer", "org.miku.player", "org.miku.gauge"]
+  .forEach(function (t) { n += d.widgets(t).length; }); }); print(n);' 2>/dev/null || echo 0)
+        echo
+        say "Widget placement"
+        echo "  1) Default layout: put the Miku widgets on your desktop, already arranged"
+        echo "     (system info top-left, gauges top-right, visualizer bottom-left, player bottom-right)."
+        echo "  2) Start from scratch: leave the desktop as it is. Add and arrange the widgets yourself:"
+        echo "     right-click the desktop → Add Widgets… → search \"Miku\"."
+        if [ "${have:-0}" -gt 0 ] 2>/dev/null; then
+            echo "  Note: you already have $have Miku widget(s) on the desktop. The default layout would"
+            echo "  move and resize them (their settings are kept). Choose 2 to keep your arrangement."
+        fi
+        read -r -p "  Choose 1 or 2 [2]: " ans || ans=""
+        [ "$ans" = 1 ] && place=yes || place=no
+    else
+        place=no
+    fi
+fi
+
+if [ "$place" = yes ]; then
     say "Adding widgets to the desktop"
     qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript '
 var d = null;
