@@ -189,7 +189,7 @@ PlasmoidItem {
                 var f = JSON.parse(x.responseText), parts = []
                 if (f.rate > 0) parts.push((f.rate % 1000 === 0 ? f.rate / 1000 : (f.rate / 1000).toFixed(1)) + " kHz")
                 if (f.bits > 0) parts.push(f.bits + "-bit" + (f.float ? " float" : ""))
-                if (f.tier) parts.push(f.tier)
+                if (f.codec) parts.push(f.codec)
                 root.formatText = parts.join(" · ")
             } catch (e) { root.formatText = "" }
         }
@@ -331,6 +331,7 @@ PlasmoidItem {
 
             // second label on the border: the service's icon and name (YouTube, Apple Music…)
             Rectangle {
+                id: sourceBadge
                 visible: root.hasPlayer
                 x: titleBadge.x + titleBadge.width + view.px * 0.5; y: -height / 2
                 width: Math.min(sourceRow.implicitWidth + view.px * 1.4, box.width - x - view.px)
@@ -351,12 +352,22 @@ PlasmoidItem {
                         font.family: root.mono; font.pixelSize: view.px
                         anchors.verticalCenter: parent.verticalCenter
                     }
-                    Text {
-                        visible: root.formatText !== ""
-                        text: "· " + root.formatText; color: root.dim
-                        font.family: root.mono; font.pixelSize: view.px * 0.85
-                        anchors.verticalCenter: parent.verticalCenter
-                    }
+                }
+            }
+
+            // third label: sample rate · bit depth · codec (e.g. 44.1 kHz · 16-bit · FLAC)
+            Rectangle {
+                visible: root.hasPlayer && root.formatText !== "" && width > view.px * 2
+                x: sourceBadge.x + sourceBadge.width + view.px * 0.5; y: -height / 2
+                width: Math.max(0, Math.min(formatLabel.implicitWidth + view.px * 1.4, box.width - x - view.px))
+                height: titleBadge.height
+                color: "#0e1a1f"; radius: height / 3; opacity: 0.85
+                clip: true
+                Text {
+                    id: formatLabel
+                    anchors.centerIn: parent
+                    text: root.formatText; color: root.fg
+                    font.family: root.mono; font.pixelSize: view.px
                 }
             }
 

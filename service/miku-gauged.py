@@ -363,19 +363,25 @@ def _find_stream(title):
     return None
 
 
-# GET /media/format?title=…  →  the sample rate and bit depth the playback's app hands to the
-# sound system (browsers and most apps send 48 kHz 32-bit float, whatever the source file is),
-# plus TIDAL's own quality tier when the player reports one.
+# GET /media/format?title=…  →  {"rate", "bits", "float", "codec"} of the playback.
+# By default: what its app hands to the sound system (its PipeWire stream; browsers and most apps
+# send 32-bit float whatever the source is, and no codec is known). TIDAL reports its own quality
+# tier, which says what the track really is, so that wins for bit depth and codec:
+#   Low → AAC (lossy), High → FLAC 16-bit 44.1 kHz, Max → FLAC up to 24-bit (rate from the stream).
 _FMT_BITS = {"S16": (16, False), "S24": (24, False), "S24_32": (24, False), "S32": (32, False),
              "F32": (32, True), "F64": (64, True), "U8": (8, False)}
-_TIDAL_TIERS = {"low": "AAC 96", "high": "AAC 320", "lossless": "FLAC 16/44.1",
-                "hi_res": "Hi-Res FLAC", "hi_res_lossless": "Hi-Res FLAC"}
+_TIDAL_TIERS = {"low": {"codec": "AAC", "bits": 0},
+                "high": {"codec": "FLAC", "bits": 16, "rate": 44100},
+                "lossless": {"codec": "FLAC", "bits": 16, "rate": 44100},
+                "max": {"codec": "FLAC", "bits": 24},
+                "hi_res": {"codec": "FLAC", "bits": 24},
+                "hi_res_lossless": {"codec": "FLAC", "bits": 24}}
 _format_cache = {}
 
 
 def media_format(title):
     st = _find_stream(title)
-    res = {"rate": 0, "bits": 0, "float": False, "tier": ""}
+    res = {"rate": 0, "bits": 0, "float": False, "codec": ""}
     if st and st["rate"]:
         f = re.sub(r"(LE|BE|P)$", "", st["format"].upper())
         bits, flt = _FMT_BITS.get(f, (0, False))
@@ -384,9 +390,11 @@ def media_format(title):
         res.update({k: _format_cache[title][k] for k in ("rate", "bits", "float")})
     for p in _players():
         if p["title"] == title or (len(title) > 3 and title in p["title"]):
-            q = p.get("quality", "").lower()
-            if q:
-                res["tier"] = _TIDAL_TIERS.get(q, q.upper())
+            t = _TIDAL_TIERS.get(p.get("quality", "").lower())
+            if t:
+                res.update(codec=t["codec"], bits=t["bits"], float=False)
+                if t.get("rate"):
+                    res["rate"] = t["rate"]
                 break
     if res["rate"]:
         _format_cache[title] = res
