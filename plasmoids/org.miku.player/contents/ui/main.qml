@@ -176,9 +176,8 @@ PlasmoidItem {
     Timer { id: sourceDelay; interval: 600; onTriggered: root.readSource() }   // let the metadata settle first
     Timer { interval: 3000; repeat: true; running: root.hasPlayer; onTriggered: { root.readSource(); root.readFormat() } }
 
-    // Sample rate of the playback (from miku-gauged, which finds its PipeWire stream) and its
-    // codec when the service reports one (TIDAL). Bit depth isn't shown: most apps hand the sound
-    // system 32-bit float whatever the source is, so it can't be told reliably.
+    // Sample rate of the playback, as the operating system sees it: miku-gauged reads it from the
+    // playback's PipeWire stream. Nothing service-specific is used.
     property string formatText: ""
     function readFormat() {
         if (!selectedTitle) { formatText = ""; return }
@@ -189,7 +188,6 @@ PlasmoidItem {
             try {
                 var f = JSON.parse(x.responseText), parts = []
                 if (f.rate > 0) parts.push((f.rate % 1000 === 0 ? f.rate / 1000 : (f.rate / 1000).toFixed(1)) + " kHz")
-                if (f.codec) parts.push(f.codec)
                 root.formatText = parts.join(" · ")
             } catch (e) { root.formatText = "" }
         }
@@ -355,7 +353,7 @@ PlasmoidItem {
                 }
             }
 
-            // third label: sample rate · codec (e.g. 44.1 kHz · FLAC)
+            // third label: sample rate (e.g. 44.1 kHz)
             Rectangle {
                 visible: root.hasPlayer && root.formatText !== "" && width > view.px * 2
                 x: sourceBadge.x + sourceBadge.width + view.px * 0.5; y: -height / 2
