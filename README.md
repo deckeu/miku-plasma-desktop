@@ -58,15 +58,19 @@ The stickers (Miku Player, the visualizer, and the gauges if enabled) are random
 
 The included GIFs are fan-made stickers collected from Tenor; they belong to their creators and the characters to their owners (Crypton Future Media for Hatsune Miku). They're here for personal, non-commercial use. If you made one and want it removed, open an issue.
 
+### Fan gauges
+
+Set a gauge to **Shows: Fan speed** to watch any motherboard fan header. The **Fan** list shows only the fans spinning right now, plus "first spinning fan". Set the RPM that fills the dial, or let it use the fastest seen. Linux numbers fan headers but doesn't name them, so only the pump is recognized; give the fan a **Name** (CPU fan, front intake…) and the gauge shows it. It works for 4-pin PWM and 3-pin DC fans alike, since both report their speed; 2-pin fans have no speed wire and read 0. It only reads the speed, it doesn't change it. Like the pump, it needs a motherboard fan controller that Linux has a driver for (Nuvoton, ITE, Fintek, Winbond…, found on almost every desktop board); graphics-card fans and USB fan hubs aren't covered.
+
 ### AIO pump gauge (optional)
 
-The pump gauge needs a **Nuvoton** Super I/O chip handled by the Linux `nct6775` driver (nct6775 … nct6799). Most ASUS, MSI, Gigabyte and ASRock boards have one. It finds the pump on its own: the fastest-spinning fan header above 1500 RPM, since AIO pumps run much faster than fans. If it picks the wrong one, set **Pump on fan header** in the gauge's settings. Without such a chip the gauge just says "Pump not found". To control the pump without root, run once:
+The pump gauge works with the pump on a motherboard fan header, on any board whose fan controller Linux has a driver for (Nuvoton `nct6775`, ITE `it87`, Fintek, Winbond…). It finds the pump on its own: the fastest-spinning fan header above 1500 RPM, since AIO pumps run much faster than fans. If it picks the wrong one, set **Pump on fan header** in the gauge's settings. Without such a chip the gauge just says "Pump not found". To control the pump without root, run once:
 
 ```bash
 sudo bash extras/pump-setup.sh
 ```
 
-This loads the `nct6775` driver at boot and lets your user's group write to the pump header only (`pwmN` and `pwmN_enable`). It finds the header the same way; pass the number if you know it (`sudo bash extras/pump-setup.sh 7`). "Auto" restores the board's own fan mode, whatever it was. After that, scroll on the gauge to change the speed (±5 %), or right-click for **Quiet 50 % / Normal 70 % / Max 100 % / Auto (BIOS)**. The speed never goes below 50 %.
+This loads the fan controller's driver at boot and lets your user's group write to the pump header only (`pwmN` and `pwmN_enable`). It finds the header the same way; pass the number if you know it (`sudo bash extras/pump-setup.sh 7`). "Auto" restores the board's own fan mode, whatever it was. After that, scroll on the gauge to change the speed (±5 %), or right-click for **Quiet 50 % / Normal 70 % / Max 100 % / Auto (BIOS)**. The speed never goes below 50 %.
 
 ### Internet-only network gauges (optional)
 
@@ -84,7 +88,7 @@ With a VPN, traffic is counted twice: once inside the tunnel and once as the enc
 
 Right-click a widget → **Configure…**
 
-- **Miku Gauge:** what it shows, the pump's fan header (detected by default), what to count (all traffic, or internet only once set up), "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms). On the desktop, it can also show a **dancing sticker** on its left or right (your choice). For download/upload the sticker appears above a set speed (default 5 Mb/s); for the pump, above a set pump % (default: always), dances faster as the gauge fills (10 % → 200 % speed), and changes every 60–240 s. It uses the same sticker folder as Miku Player. Its opacity and brightness can be adjusted.
+- **Miku Gauge:** what it shows (download, upload, pump or a fan), the pump's or fan's header, what to count (all traffic, or internet only once set up), "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms). On the desktop, it can also show a **dancing sticker** on its left or right (your choice). For download/upload the sticker appears above a set speed (default 5 Mb/s); for the pump, above a set pump % (default: always), dances faster as the gauge fills (10 % → 200 % speed), and changes every 60–240 s. It uses the same sticker folder as Miku Player. Its opacity and brightness can be adjusted.
 - **Miku Visualizer:** what to visualize (all sound output, or only the playback selected in Miku Player), number of bars (auto fits the width), refresh interval, glide (lower is snappier, higher is softer), gradient colours, bar opacity, and a **dancing sticker** behind the bars. The sticker is full height and keeps its proportions, shows during playback (or, if you choose, only when music is playing), follows the playback speed, and changes every 60–240 s. Its opacity and brightness can be adjusted.
 - **Miku Player:** box title, sticker folder, stickers on or off, sticker opacity and brightness. With several playbacks, the ‹ 1/3 › arrows switch between them (click the counter to go back to automatic)
 - **Miku Fetch:** greeting text, colour swatches on or off

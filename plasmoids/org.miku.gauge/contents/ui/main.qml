@@ -11,8 +11,29 @@ import "../code/feed.js" as Feed
 PlasmoidItem {
     id: root
 
-    readonly property string kind: Plasmoid.configuration.kind      // download | upload | pump
+    readonly property string kind: Plasmoid.configuration.kind      // download | upload | pump | fan
     readonly property bool isPump: kind === "pump"
+    readonly property bool isFan: kind === "fan"
+    readonly property bool isNet: !isPump && !isFan
+    // ---- fan (any header of the motherboard's fan chip, read-only) ----
+    property var fans: null
+    // Header 0 = the first one that spins and isn't the pump.
+    readonly property string fanKey: {
+        var want = Plasmoid.configuration.fanHeader
+        if (want > 0) return String(want)
+        if (!fans) return ""
+        var keys = Object.keys(fans).sort(function (a, b) { return a - b })
+        for (var i = 0; i < keys.length; i++)
+            if (fans[keys[i]].rpm > 0 && !(pump && String(pump.channel) === keys[i])) return keys[i]
+        return ""
+    }
+    readonly property var fan: fans && fanKey !== "" && fans[fanKey] ? fans[fanKey] : null
+    // Your name for it, else its role (only the pump is known), else the header.
+    readonly property string fanTitle: Plasmoid.configuration.fanName !== "" ? Plasmoid.configuration.fanName
+                                     : fan && fan.role ? fan.role : i18n("Fan %1", fanKey || "–")
+    property int fanPeak: 1000      // "full at" on auto: the fastest seen since login, at least 1000 RPM
+    onFanChanged: if (fan && fan.rpm > fanPeak) fanPeak = fan.rpm
+    readonly property int fanFull: Plasmoid.configuration.fanMaxRpm > 0 ? Plasmoid.configuration.fanMaxRpm : fanPeak
     readonly property bool inPanel: Plasmoid.formFactor === PlasmaCore.Types.Horizontal
                                     || Plasmoid.formFactor === PlasmaCore.Types.Vertical
     readonly property string api: "http://127.0.0.1:47811"
@@ -25,7 +46,8 @@ PlasmoidItem {
     property var pump: null
 
     readonly property color accent: kind === "upload" ? pink
-                                  : isPump ? (pump && !pump.auto ? pink : teal) : teal
+                                  : isPump ? (pump && !pump.auto ? pink : teal)
+                                  : isFan ? (fan && !fan.auto ? pink : teal) : teal
 
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground | PlasmaCore.Types.ConfigurableBackground
     preferredRepresentation: inPanel ? compactRepresentation : fullRepresentation
@@ -50,7 +72,8 @@ PlasmoidItem {
         return [v.toFixed(0), "b/s"]
     }
     readonly property var netText: human(bps)
-    readonly property real fraction: !online ? 0 : isPump ? (pump ? pump.pct / 100 : 0) : netFraction(bps)
+    readonly property real fraction: !online ? 0 : isPump ? (pump ? pump.pct / 100 : 0)
+                                   : isFan ? (fan ? Math.min(1, fan.rpm / fanFull) : 0) : netFraction(bps)
 
     // ---- data: one shared feed for all gauges (see ../code/feed.js) ----
     // The pump's fan header is kept by miku-gauged (one pump per PC); tell it when the setting changes.
@@ -63,6 +86,7 @@ PlasmoidItem {
         if (!ok || !d) { online = false; return }
         iface = d.iface || ""
         pump = d.pump
+        fans = d.fans || null
         // "Internet only" uses the root helper's counters when it runs; otherwise all traffic.
         var useInet = Plasmoid.configuration.traffic === "internet" && d.inet
         internetOnly = !!useInet
@@ -90,6 +114,7 @@ PlasmoidItem {
     readonly property bool stickerEnabled: Plasmoid.configuration.showSticker && !inPanel
     readonly property bool busyNet: !online ? false
                                   : isPump ? (pump !== null && pump !== undefined && pump.pct >= Plasmoid.configuration.stickerMinPct)
+                                  : isFan ? (fan !== null && fan.rpm > 0 && fraction * 100 >= Plasmoid.configuration.stickerMinPct)
                                   : bps >= Plasmoid.configuration.stickerMinMbps * 1e6
     property bool stickerShown: false
     onBusyNetChanged: {
@@ -130,12 +155,18 @@ PlasmoidItem {
     }
 
     // ---- tooltip ----
-    toolTipMainText: isPump ? i18n("AIO pump") : kind === "upload" ? i18n("Upload") : i18n("Download")
+    toolTipMainText: isPump ? i18n("AIO pump") : isFan ? fanTitle
+                   : kind === "upload" ? i18n("Upload") : i18n("Download")
     toolTipSubText: !online ? i18n("No data: is miku-gauged running?")
                   : isPump ? (pump ? i18n("%1 RPM, %2% %3", pump.rpm, pump.pct, pump.auto ? i18n("auto (BIOS)") : i18n("manual"))
                                      + "  ·  " + pump.chip + " pwm" + pump.channel + (pump.detected ? " " + i18n("(detected)") : "")
                                      + (pump.writable ? "" : "  ·  " + i18n("read-only: run pump-setup.sh to control it"))
-                                   : i18n("Pump not found (needs a Nuvoton nct67xx chip and the pump on a fan header)"))
+                                   : i18n("Pump not found (needs the pump on a motherboard fan header that Linux can read)"))
+                  : isFan ? (fan ? i18n("%1 RPM (dial full at %2)", fan.rpm, fanFull) + "  ·  fan" + fanKey
+                                   + (fan.pct !== null ? "  ·  " + i18n("driven at %1% %2", fan.pct, fan.auto ? i18n("auto (BIOS)") : i18n("manual")) : "")
+                                   + (fan.rpm === 0 ? "  ·  " + i18n("no speed signal: nothing connected, or a 2-pin fan") : "")
+                                 : fans ? i18n("No spinning fan found: pick the header in the settings")
+                                        : i18n("No motherboard fan controller that Linux can read"))
                   : netText[0] + " " + netText[1] + (iface ? "  ·  " + iface : "")
                     + (internetOnly ? "  ·  " + i18n("internet only")
                        : Plasmoid.configuration.traffic === "internet" ? "  ·  " + i18n("all traffic (internet counter not set up)")
@@ -216,13 +247,16 @@ PlasmoidItem {
             glide: Plasmoid.configuration.interval < 100 ? 0 : Math.min(400, Plasmoid.configuration.interval)
             valueText: !root.online ? "–"
                      : root.isPump ? (root.inPanel ? (root.pump ? root.pump.pct + "%" : "–") : (root.pump ? String(root.pump.rpm) : "–"))
+                     : root.isFan ? (root.fan ? (root.inPanel && root.fan.rpm >= 1000 ? (root.fan.rpm / 1000).toFixed(1) : String(root.fan.rpm)) : "–")
                      : (root.inPanel ? root.netText[0] : root.netText[0])
             unitText: !root.online ? ""
                     : root.isPump ? (root.inPanel ? "" : "RPM")
+                    : root.isFan ? (root.inPanel ? (root.fan && root.fan.rpm >= 1000 ? "k" : "") : "RPM")
                     : (root.inPanel ? root.netText[1].charAt(0) : root.netText[1])
             labelText: root.isPump ? (root.pump ? root.pump.pct + "%  " + (root.pump.auto ? "AUTO" : "MANUAL") : "no pump")
+                     : root.isFan ? (root.fan ? (root.fan.pct !== null ? root.fan.pct + "%  " : "") + (root.fan.auto ? "AUTO" : "MANUAL") : "no fan")
                      : root.kind === "upload" ? "UPLOAD" : "DOWNLOAD"
-            footText: root.isPump ? "PUMP" : (root.internetOnly ? "internet" : root.iface)
+            footText: root.isPump ? "PUMP" : root.isFan ? root.fanTitle.toUpperCase() : (root.internetOnly ? "internet" : root.iface)
         }
 
         // Pump: scroll to change speed in 5% steps (right-click still opens the menu).

@@ -4,7 +4,7 @@
 #          or:  sudo bash pump-setup.sh <header>   (e.g. 7 for pwm7, if you know where the pump is)
 # To remove:    sudo bash pump-setup.sh --remove
 #
-# 1. Loads the Nuvoton fan controller driver (nct6775, covers nct6775 … nct6799) at every boot.
+# 1. Loads the motherboard's fan controller driver at every boot (nct6775 for Nuvoton, it87 for ITE, ...).
 # 2. Lets YOUR user's group change ONLY the pump header (pwmN + pwmN_enable), nothing else.
 # 3. Applies both right away, no reboot needed.
 set -e
@@ -12,7 +12,7 @@ set -e
 RULE=/etc/udev/rules.d/90-pump-gauge.rules
 
 if [ "$1" = "--remove" ]; then
-    rm -f "$RULE" /etc/modules-load.d/nct6775.conf
+    rm -f "$RULE" /etc/modules-load.d/miku-pump.conf /etc/modules-load.d/nct6775.conf
     udevadm control --reload
     echo "Removed. (Permissions already granted stay until the next reboot.)"
     exit 0
@@ -22,14 +22,23 @@ user="${SUDO_USER:-}"
 [ -n "$user" ] && [ "$user" != root ] || { echo "Run it with sudo from your own account."; exit 1; }
 group="$(id -gn "$user")"
 
-modprobe nct6775 2>/dev/null || true
+# The usual board fan controller drivers; loading one the board doesn't have just fails quietly.
+for m in nct6775 it87 f71882fg w83627ehf; do modprobe "$m" 2>/dev/null || true; done
 sleep 1
-h=""
+# Same choice as miku-gauged: a hwmon device with fan inputs and fan outputs that isn't a
+# graphics card, the usual board chips (nct, it, f7x, f8x, w83) first.
+h=""; fallback=""
 for n in /sys/class/hwmon/hwmon*/name; do
-    if grep -qE '^nct6[0-9]{3}$' "$n" 2>/dev/null; then h="$(dirname "$n")"; break; fi
+    d="$(dirname "$n")"; name="$(cat "$n" 2>/dev/null)"
+    case "$name" in amdgpu|radeon|nouveau|nvidia|i915|xe) continue ;; esac
+    ls "$d"/fan*_input >/dev/null 2>&1 && ls "$d"/pwm[0-9]* >/dev/null 2>&1 || continue
+    if [[ "$name" =~ ^(nct[0-9]|it[0-9]|f7[0-9]|f8[0-9]|w83) ]]; then h="$d"; break; fi
+    [ -n "$fallback" ] || fallback="$d"
 done
-[ -n "$h" ] || { echo "No Nuvoton (nct67xx) fan controller found: the pump gauge can't control this board."; exit 1; }
+h="${h:-$fallback}"
+[ -n "$h" ] || { echo "No motherboard fan controller found that Linux can drive: the pump gauge can't control this board."; exit 1; }
 chip="$(cat "$h/name")"
+driver="$(basename "$(readlink -f "$h/device/driver" 2>/dev/null)" 2>/dev/null)"
 
 ch="$1"
 if [ -z "$ch" ]; then
@@ -45,8 +54,10 @@ if [ -z "$ch" ]; then
 fi
 [[ "$ch" =~ ^[0-9]+$ ]] && [ -e "$h/pwm$ch" ] || { echo "$chip has no header pwm$ch."; exit 1; }
 
-echo nct6775 > /etc/modules-load.d/nct6775.conf
-chmod 644 /etc/modules-load.d/nct6775.conf
+if [ -n "$driver" ] && modinfo "$driver" >/dev/null 2>&1; then
+    echo "$driver" > /etc/modules-load.d/miku-pump.conf
+    chmod 644 /etc/modules-load.d/miku-pump.conf
+fi
 cat > "$RULE" <<EOF
 # Miku pump gauge: let group '$group' set the pump header speed ($chip pwm$ch) only.
 ACTION=="add", SUBSYSTEM=="hwmon", ATTR{name}=="$chip", RUN+="/usr/bin/chgrp $group /sys%p/pwm$ch /sys%p/pwm${ch}_enable", RUN+="/usr/bin/chmod g+w /sys%p/pwm$ch /sys%p/pwm${ch}_enable"

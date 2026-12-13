@@ -4,7 +4,8 @@
 Samples the network counters (default-route interface) and the AIO pump every 33 ms and
 serves the latest values as JSON on 127.0.0.1 only. It also lets the widget set the pump.
 
-  GET  /state              -> {"iface", "down", "up" (bits/s, 1-second window), "pump": {...}}
+  GET  /state              -> {"iface", "down", "up" (bits/s, 1-second window), "pump": {...},
+                               "fans": {"<header>": {"rpm", "pct", "auto", "role"}} for every header}
   POST /pump/pct/<n>       -> manual pump speed, never below MIN_PCT
   POST /pump/auto          -> hand the pump back to the BIOS curve
   POST /pump/channel/<n>   -> which fan header the pump is on (1-7; 0 = detect: the fastest one)
@@ -19,11 +20,13 @@ PORT = 47811
 FRAME = 0.033
 WINDOW = 1.0
 MIN_PCT = 50
-# Pump: any Nuvoton Super I/O chip handled by the nct6775 driver (nct6775 … nct6799, on most
-# ASUS, MSI, Gigabyte and ASRock boards). The header is a setting of the pump gauge; on "detect"
+# Fans and pump: the motherboard's fan controller, whichever one Linux has a driver for (Nuvoton
+# nct67xx, ITE it87xx, Fintek, Winbond, ...): the hwmon device with fan speed inputs and fan
+# outputs that isn't a graphics card. The pump header is a setting of the pump gauge; on "detect"
 # it is the fastest-spinning header above 1500 RPM (AIO pumps run much faster than fans).
 PUMP_CONF = os.path.expanduser("~/.config/miku-desktop/pump.json")
-CHIP_RE = re.compile(r"^nct6\d{3}$")
+SUPERIO_RE = re.compile(r"^(nct\d|it\d|f7\d|f8\d|w83)")         # the usual board chips: tried first
+NOT_BOARD = {"amdgpu", "radeon", "nouveau", "nvidia", "i915", "xe"}  # graphics cards have fans too
 PUMP_MIN_RPM = 1500
 
 _state = b"{}"
@@ -67,13 +70,16 @@ def internet_counters():
 
 
 def hwmon():
+    found = []
     for n in sorted(glob.glob("/sys/class/hwmon/hwmon*/name")):
         try:
-            if CHIP_RE.match(open(n).read().strip()):
-                return os.path.dirname(n)
+            name, d = open(n).read().strip(), os.path.dirname(n)
         except OSError:
-            pass
-    return None
+            continue
+        if name in NOT_BOARD or not glob.glob(f"{d}/fan*_input") or not glob.glob(f"{d}/pwm[0-9]*"):
+            continue
+        found.append((0 if SUPERIO_RE.match(name) else 1, d))
+    return min(found)[1] if found else None
 
 
 def _pump_conf():
@@ -144,6 +150,32 @@ def pump_state(h):
             "writable": os.access(f"{h}/pwm{ch}", os.W_OK) and os.access(f"{h}/pwm{ch}_enable", os.W_OK)}
 
 
+def fan_roles(h):
+    """{header: role}. Linux doesn't name fan headers, so the only one known is the pump."""
+    ch = pump_channel(h)
+    return {ch: "AIO pump"} if ch else {}
+
+
+def fans_state(h):
+    """Every fan header of the chip: speed from the tach wire (PWM or DC fans alike; 0 = nothing
+    connected, or a 2-pin fan without a speed wire) and the duty the chip drives it with."""
+    if not h:
+        return None
+    out = {}
+    roles = fan_roles(h)
+    for f in glob.glob(f"{h}/fan*_input"):
+        m = re.search(r"fan(\d+)_input$", f)
+        if not m:
+            continue
+        i = m.group(1)
+        pwm, en = rd(h, f"pwm{i}"), rd(h, f"pwm{i}_enable")
+        out[i] = {"rpm": rd(h, f"fan{i}_input") or 0,
+                  "pct": None if pwm is None else round(pwm * 100 / 255),
+                  "auto": en != 1,
+                  "role": roles.get(int(i))}
+    return out
+
+
 def sampler():
     global _state
     hist, iface, h, slow_at = collections.deque(), None, None, 0.0
@@ -184,7 +216,7 @@ def sampler():
             down = max(0, hist[-1][1] - hist[0][1]) * 8 / dt
             up = max(0, hist[-1][2] - hist[0][2]) * 8 / dt
         data = json.dumps({"iface": iface, "down": round(down), "up": round(up), "inet": inet,
-                           "pump": pump_state(h)}, separators=(",", ":")).encode()
+                           "pump": pump_state(h), "fans": fans_state(h)}, separators=(",", ":")).encode()
         with _lock:
             _state = data
         next_t += FRAME
