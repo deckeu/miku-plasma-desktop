@@ -7,6 +7,7 @@ serves the latest values as JSON on 127.0.0.1 only. It also lets the widget set 
   GET  /state              -> {"iface", "down", "up" (bits/s, 1-second window), "pump": {...}}
   POST /pump/pct/<n>       -> manual pump speed, never below MIN_PCT
   POST /pump/auto          -> hand the pump back to the BIOS curve
+  POST /pump/channel/<n>   -> which fan header the pump is on (1-7; 0 = detect: the fastest one)
   GET  /fetch              -> system info for the Miku Fetch widget (fastfetch data, every 10 s)
   GET  /bars?n=<count>     -> latest audio visualizer frame (cava, 0-1000 per bar). cava only
                               runs while a widget keeps asking; it stops 3 s after the last request.
@@ -17,7 +18,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PORT = 47811
 FRAME = 0.033
 WINDOW = 1.0
-CHIP, CH, MIN_PCT = "nct6799", 7, 50
+MIN_PCT = 50
+# Pump: any Nuvoton Super I/O chip handled by the nct6775 driver (nct6775 … nct6799, on most
+# ASUS, MSI, Gigabyte and ASRock boards). The header is a setting of the pump gauge; on "detect"
+# it is the fastest-spinning header above 1500 RPM (AIO pumps run much faster than fans).
+PUMP_CONF = os.path.expanduser("~/.config/miku-desktop/pump.json")
+CHIP_RE = re.compile(r"^nct6\d{3}$")
+PUMP_MIN_RPM = 1500
 
 _state = b"{}"
 _fetch = b"[]"
@@ -60,13 +67,49 @@ def internet_counters():
 
 
 def hwmon():
-    for n in glob.glob("/sys/class/hwmon/hwmon*/name"):
+    for n in sorted(glob.glob("/sys/class/hwmon/hwmon*/name")):
         try:
-            if open(n).read().strip() == CHIP:
+            if CHIP_RE.match(open(n).read().strip()):
                 return os.path.dirname(n)
         except OSError:
             pass
     return None
+
+
+def _pump_conf():
+    try:
+        return json.load(open(PUMP_CONF))
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_pump_conf(**kv):
+    c = _pump_conf()
+    c.update(kv)
+    os.makedirs(os.path.dirname(PUMP_CONF), exist_ok=True)
+    tmp = PUMP_CONF + ".tmp"
+    json.dump(c, open(tmp, "w"))
+    os.replace(tmp, PUMP_CONF)
+
+
+_detected = {"ch": 0}
+
+
+def pump_channel(h):
+    """The pump's header number, or 0 if there is no pump."""
+    ch = int(_pump_conf().get("channel") or 0)
+    if ch:
+        return ch if os.path.exists(f"{h}/pwm{ch}") else 0
+    if _detected["ch"] and os.path.exists(f"{h}/pwm{_detected['ch']}"):
+        return _detected["ch"]                     # found once: keep it (it may slow down later)
+    best, best_rpm = 0, PUMP_MIN_RPM
+    for f in glob.glob(f"{h}/fan*_input"):
+        m = re.search(r"fan(\d+)_input$", f)
+        rpm = rd(h, os.path.basename(f))
+        if m and rpm and rpm >= best_rpm and os.path.exists(f"{h}/pwm{m.group(1)}"):
+            best, best_rpm = int(m.group(1)), rpm
+    _detected["ch"] = best
+    return best
 
 
 def rd(h, f):
@@ -88,9 +131,17 @@ def wr(h, f, v):
 def pump_state(h):
     if not h:
         return None
-    pwm, en, rpm = rd(h, f"pwm{CH}"), rd(h, f"pwm{CH}_enable"), rd(h, f"fan{CH}_input")
+    ch = pump_channel(h)
+    if not ch:
+        return None
+    pwm, en, rpm = rd(h, f"pwm{ch}"), rd(h, f"pwm{ch}_enable"), rd(h, f"fan{ch}_input")
+    # Remember the board's own automatic mode (it differs between chips), to restore it on "Auto".
+    if en not in (None, 0, 1) and _pump_conf().get(f"bios_mode_{ch}") != en:
+        _save_pump_conf(**{f"bios_mode_{ch}": en})
     return {"pct": round((pwm or 0) * 100 / 255), "auto": en != 1, "rpm": rpm or 0, "min": MIN_PCT,
-            "writable": os.access(f"{h}/pwm{CH}", os.W_OK) and os.access(f"{h}/pwm{CH}_enable", os.W_OK)}
+            "channel": ch, "chip": open(f"{h}/name").read().strip(),
+            "detected": not int(_pump_conf().get("channel") or 0),
+            "writable": os.access(f"{h}/pwm{ch}", os.W_OK) and os.access(f"{h}/pwm{ch}_enable", os.W_OK)}
 
 
 def sampler():
@@ -611,11 +662,18 @@ class Handler(BaseHTTPRequestHandler):
         h = hwmon()
         parts = self.path.strip("/").split("/")
         ok = False
-        if h and parts[:2] == ["pump", "pct"] and len(parts) == 3 and parts[2].isdigit():
+        ch = pump_channel(h) if h else 0
+        if parts[:2] == ["pump", "channel"] and len(parts) == 3 and parts[2].isdigit():
+            n = int(parts[2])
+            ok = 0 <= n <= 16
+            if ok:
+                _save_pump_conf(channel=n)
+                _detected["ch"] = 0
+        elif ch and parts[:2] == ["pump", "pct"] and len(parts) == 3 and parts[2].isdigit():
             pct = max(MIN_PCT, min(100, int(parts[2])))
-            ok = wr(h, f"pwm{CH}_enable", 1) and wr(h, f"pwm{CH}", round(pct * 255 / 100))
-        elif h and parts == ["pump", "auto"]:
-            ok = wr(h, f"pwm{CH}_enable", 5)
+            ok = wr(h, f"pwm{ch}_enable", 1) and wr(h, f"pwm{ch}", round(pct * 255 / 100))
+        elif ch and parts == ["pump", "auto"]:
+            ok = wr(h, f"pwm{ch}_enable", int(_pump_conf().get(f"bios_mode_{ch}") or 5))
         self._send(200 if ok else 403, json.dumps({"ok": ok}).encode())
 
     def log_message(self, *a):

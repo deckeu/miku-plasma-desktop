@@ -28,9 +28,12 @@ It only listens on localhost. All Miku Gauges share one data feed (`contents/cod
 
 ## Requirements
 
-- KDE Plasma 6 (tested on Plasma 6.8, Qt 6, Wayland)
-- `python3`, `fastfetch`, `cava`, `jq`, `kscreen-doctor`, `qdbus-qt6`, `kpackagetool6`
+- KDE Plasma 6 (tested on Plasma 6.8, Qt 6, Wayland). Not Plasma 5. Miku Player uses Plasma's own media-player module, which a future Plasma release could change.
+- **PipeWire** as the sound server (default on most current distributions), with `pw-dump`
+- **systemd** (`busctl`), `python3`, `fastfetch`, `cava` 0.10 or newer, `curl`, `jq`, `kscreen-doctor`, `qdbus-qt6`, `kpackagetool6`
 - Fonts: **Noto Sans Mono** and **Symbols Nerd Font Mono** for the icons
+
+Nothing depends on specific hardware, except the pump gauge (see below): the network gauges use whichever card has the internet route, and the visualizer works with any sound card.
 - Optional: *Plasma Browser Integration*, so browser players (e.g. Apple Music or YouTube in the browser) show full song info and cover art
 
 ## Install
@@ -50,13 +53,13 @@ Miku Player shows a random transparent GIF for each song from `~/.config/miku-de
 
 ### AIO pump gauge (optional)
 
-The pump gauge expects a Nuvoton **NCT6799** Super I/O chip with the pump on header 7 (`pwm7`). That's the `AIO_PUMP` header on recent ASUS boards. Change `CHIP` / `CH` at the top of `service/miku-gauged.py` for other boards. To control the pump without root, run once:
+The pump gauge needs a **Nuvoton** Super I/O chip handled by the Linux `nct6775` driver (nct6775 … nct6799). Most ASUS, MSI, Gigabyte and ASRock boards have one. It finds the pump on its own: the fastest-spinning fan header above 1500 RPM, since AIO pumps run much faster than fans. If it picks the wrong one, set **Pump on fan header** in the gauge's settings. Without such a chip the gauge just says "Pump not found". To control the pump without root, run once:
 
 ```bash
 sudo bash extras/pump-setup.sh
 ```
 
-This loads the `nct6775` driver at boot and lets the `wheel` group write to `pwm7` and `pwm7_enable` only. After that, scroll on the gauge to change the speed (±5 %), or right-click for **Quiet 50 % / Normal 70 % / Max 100 % / Auto (BIOS)**. The speed never goes below 50 %.
+This loads the `nct6775` driver at boot and lets your user's group write to the pump header only (`pwmN` and `pwmN_enable`). It finds the header the same way; pass the number if you know it (`sudo bash extras/pump-setup.sh 7`). "Auto" restores the board's own fan mode, whatever it was. After that, scroll on the gauge to change the speed (±5 %), or right-click for **Quiet 50 % / Normal 70 % / Max 100 % / Auto (BIOS)**. The speed never goes below 50 %.
 
 ### Internet-only network gauges (optional)
 
@@ -74,7 +77,7 @@ With a VPN, traffic is counted twice: once inside the tunnel and once as the enc
 
 Right-click a widget → **Configure…**
 
-- **Miku Gauge:** what it shows, what to count (all traffic, or internet only once set up), "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms). On the desktop, it can also show a **dancing sticker** on its left or right (your choice). For download/upload the sticker appears above a set speed (default 5 Mb/s); for the pump, above a set pump % (default: always), dances faster as the gauge fills (10 % → 200 % speed), and changes every 60–240 s. It uses the same sticker folder as Miku Player. Its opacity and brightness can be adjusted.
+- **Miku Gauge:** what it shows, the pump's fan header (detected by default), what to count (all traffic, or internet only once set up), "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms). On the desktop, it can also show a **dancing sticker** on its left or right (your choice). For download/upload the sticker appears above a set speed (default 5 Mb/s); for the pump, above a set pump % (default: always), dances faster as the gauge fills (10 % → 200 % speed), and changes every 60–240 s. It uses the same sticker folder as Miku Player. Its opacity and brightness can be adjusted.
 - **Miku Visualizer:** what to visualize (all sound output, or only the playback selected in Miku Player), number of bars (auto fits the width), refresh interval, glide (lower is snappier, higher is softer), gradient colours, bar opacity, and a **dancing sticker** behind the bars. The sticker is full height and keeps its proportions, shows during playback (or, if you choose, only when music is playing), follows the playback speed, and changes every 60–240 s. Its opacity and brightness can be adjusted.
 - **Miku Player:** box title, sticker folder, stickers on or off, sticker opacity and brightness. With several playbacks, the ‹ 1/3 › arrows switch between them (click the counter to go back to automatic)
 - **Miku Fetch:** greeting text, colour swatches on or off

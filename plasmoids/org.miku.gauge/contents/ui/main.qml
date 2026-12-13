@@ -53,6 +53,11 @@ PlasmoidItem {
     readonly property real fraction: !online ? 0 : isPump ? (pump ? pump.pct / 100 : 0) : netFraction(bps)
 
     // ---- data: one shared feed for all gauges (see ../code/feed.js) ----
+    // The pump's fan header is kept by miku-gauged (one pump per PC); tell it when the setting changes.
+    readonly property int pumpChannel: Plasmoid.configuration.pumpChannel
+    onPumpChannelChanged: if (isPump) post("/pump/channel/" + pumpChannel)
+    Timer { running: root.isPump; interval: 1500; onTriggered: root.post("/pump/channel/" + root.pumpChannel) }   // at start
+
     property bool internetOnly: false        // true while showing internet-only traffic
     function receive(d, ok) {
         if (!ok || !d) { online = false; return }
@@ -128,7 +133,9 @@ PlasmoidItem {
     toolTipMainText: isPump ? i18n("AIO pump") : kind === "upload" ? i18n("Upload") : i18n("Download")
     toolTipSubText: !online ? i18n("No data: is miku-gauged running?")
                   : isPump ? (pump ? i18n("%1 RPM, %2% %3", pump.rpm, pump.pct, pump.auto ? i18n("auto (BIOS)") : i18n("manual"))
-                                   : i18n("Pump not found"))
+                                     + "  ·  " + pump.chip + " pwm" + pump.channel + (pump.detected ? " " + i18n("(detected)") : "")
+                                     + (pump.writable ? "" : "  ·  " + i18n("read-only: run pump-setup.sh to control it"))
+                                   : i18n("Pump not found (needs a Nuvoton nct67xx chip and the pump on a fan header)"))
                   : netText[0] + " " + netText[1] + (iface ? "  ·  " + iface : "")
                     + (internetOnly ? "  ·  " + i18n("internet only")
                        : Plasmoid.configuration.traffic === "internet" ? "  ·  " + i18n("all traffic (internet counter not set up)")

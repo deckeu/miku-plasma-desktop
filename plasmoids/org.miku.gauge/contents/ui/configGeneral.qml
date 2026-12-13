@@ -4,6 +4,7 @@ import org.kde.kirigami as Kirigami
 import org.kde.kcmutils as KCM
 
 KCM.SimpleKCM {
+    property alias cfg_pumpChannel: pumpSpin.value
     property string cfg_traffic
     property alias cfg_stickerOpacity: opacitySlider.value
     property alias cfg_stickerBrightness: brightSlider.value
@@ -29,6 +30,16 @@ KCM.SimpleKCM {
                      { text: i18n("AIO pump"),       value: "pump" } ]
             Component.onCompleted: currentIndex = indexOfValue(cfg_kind)
             onActivated: cfg_kind = currentValue
+        }
+        QQC2.SpinBox {
+            id: pumpSpin
+            visible: cfg_kind === "pump"
+            Kirigami.FormData.label: i18n("Pump on fan header:")
+            from: 0; to: 7; editable: true
+            textFromValue: function (v) { return v === 0 ? i18n("Detect (fastest)") : "pwm" + v }
+            valueFromText: function (t) { var n = parseInt(String(t).replace(/[^0-9]/g, "")); return isNaN(n) ? 0 : n }
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.text: i18n("Which motherboard fan header the pump is plugged into. \"Detect\" picks the fastest-spinning one above 1500 RPM. Needs a Nuvoton (nct67xx) chip.")
         }
         QQC2.ComboBox {
             id: trafficBox
