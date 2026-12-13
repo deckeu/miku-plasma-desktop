@@ -1,6 +1,7 @@
 import QtQuick
 import QtQml
 import QtQuick.Layouts
+import QtQuick.Effects
 import QtCore
 import Qt.labs.folderlistmodel
 import org.kde.plasma.private.mpris as Mpris
@@ -145,9 +146,15 @@ PlasmoidItem {
             anchors.bottom: parent.bottom
             fillMode: Image.Stretch
             source: Plasmoid.configuration.showSticker && root.sticker !== "" ? root.sticker : ""
-            opacity: Plasmoid.configuration.showSticker && root.playing && root.sticker !== "" ? 1 : 0
+            // Opacity and brightness come from the settings; the brightness effect is only
+            // switched on when it isn't "normal", so the default costs nothing extra.
+            readonly property real setOpacity: Math.max(0, Math.min(100, Plasmoid.configuration.stickerOpacity)) / 100
+            readonly property real setBrightness: Math.max(-100, Math.min(100, Plasmoid.configuration.stickerBrightness)) / 100
+            layer.enabled: setBrightness !== 0
+            layer.effect: MultiEffect { brightness: dancer.setBrightness }
+            opacity: Plasmoid.configuration.showSticker && root.playing && root.sticker !== "" ? setOpacity : 0
             Behavior on opacity { NumberAnimation { duration: 400 } }
-            visible: opacity > 0
+            visible: opacity > 0.001
             playing: visible
             speed: root.rate
             cache: false

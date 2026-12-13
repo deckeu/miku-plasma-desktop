@@ -10,6 +10,8 @@ KCM.SimpleKCM {
     property alias cfg_smoothing: smoothSpin.value
     property alias cfg_showSticker: stickerBox.checked
     property alias cfg_stickerFolder: stickerFolderField.text
+    property alias cfg_stickerOpacity: opacitySlider.value
+    property alias cfg_stickerBrightness: brightSlider.value
     Kirigami.FormLayout {
         QQC2.SpinBox {
             id: barsSpin
@@ -45,6 +47,23 @@ KCM.SimpleKCM {
             Kirigami.FormData.label: i18n("Sticker folder:")
             placeholderText: "~/.config/miku-desktop/gifs"
             enabled: stickerBox.checked
+        }
+        Row {
+            Kirigami.FormData.label: i18n("Sticker opacity:")
+            spacing: Kirigami.Units.smallSpacing
+            enabled: stickerBox.checked
+            QQC2.Slider { id: opacitySlider; from: 0; to: 100; stepSize: 5 }
+            QQC2.Label { text: opacitySlider.value + " %"; anchors.verticalCenter: parent.verticalCenter }
+        }
+        Row {
+            Kirigami.FormData.label: i18n("Sticker brightness:")
+            spacing: Kirigami.Units.smallSpacing
+            enabled: stickerBox.checked
+            QQC2.Slider { id: brightSlider; from: -100; to: 100; stepSize: 5 }
+            QQC2.Label {
+                text: brightSlider.value === 0 ? i18n("normal") : (brightSlider.value > 0 ? "+" : "") + brightSlider.value
+                anchors.verticalCenter: parent.verticalCenter
+            }
         }
     }
 }
