@@ -402,6 +402,10 @@ def _decide(pick):
     return res
 
 
+# The playback chosen in Miku Player (auto or by its arrows), so the visualizer can follow it.
+_selected = {"title": "", "pinned": False}
+
+
 def media_playing():
     """Is music playing on any player right now? Music has priority: one music player is
     enough, even with a video playing at the same time."""
@@ -436,6 +440,9 @@ class Handler(BaseHTTPRequestHandler):
                 body = _bars
             self._send(200, body)
             return
+        if self.path.startswith("/media/selected"):
+            self._send(200, json.dumps(_selected).encode())
+            return
         if self.path.startswith("/media/playing"):
             self._send(200, json.dumps(media_playing()).encode())
             return
@@ -453,8 +460,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n:
-            self.rfile.read(n)
+        raw = self.rfile.read(min(n, 65536)) if n else b""
+        if self.path == "/media/select":
+            try:
+                d = json.loads(raw or b"{}")
+                _selected["title"] = str(d.get("title") or "")[:500]
+                _selected["pinned"] = bool(d.get("pinned"))
+                self._send(200, b'{"ok": true}')
+            except Exception:
+                self._send(400, b'{"ok": false}')
+            return
         h = hwmon()
         parts = self.path.strip("/").split("/")
         ok = False

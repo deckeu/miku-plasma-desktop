@@ -50,8 +50,45 @@ PlasmoidItem {
         if (c.track) s += 5
         return s
     }
+    // ---- playbacks to choose from (the selector: ‹ 1/3 ›) ----
+    // Entries for the same web page (a browser's own + Plasma Browser Integration's) count as
+    // one playback; the richest of them is the one controlled. Others are one each.
+    readonly property var groups: {
+        var out = [], byKey = {}
+        for (var i = 0; i < players.length; i++) {
+            var c = players[i]
+            if (!c) continue
+            var u = urlOf(c)
+            var key = u ? "url:" + u : "id:" + String(c.identity) + ":" + i
+            if (byKey[key] === undefined) { byKey[key] = out.length; out.push({ key: key, rep: c }) }
+            else if (score(c) > score(out[byKey[key]].rep)) out[byKey[key]].rep = c
+        }
+        return out
+    }
+    property string pinnedKey: ""          // set by the arrows; "" = choose automatically
+    function groupIndexOf(c) {
+        for (var i = 0; i < groups.length; i++) {
+            if (groups[i].rep === c) return i
+            if (c && urlOf(c) && groups[i].key === "url:" + urlOf(c)) return i
+        }
+        return -1
+    }
+    function step(d) {
+        if (groups.length < 2) return
+        var i = groupIndexOf(player)
+        i = ((i < 0 ? 0 : i) + d + groups.length) % groups.length
+        pinnedKey = groups[i].key
+        pick()
+    }
+    function unpin() { pinnedKey = ""; pick() }
+
     property var player: null
     function pick() {
+        if (pinnedKey !== "") {
+            for (var g = 0; g < groups.length; g++)
+                if (groups[g].key === pinnedKey) { player = groups[g].rep; return }
+            pinnedKey = ""                  // the chosen playback is gone: back to automatic
+        }
         var top = null, topScore = -1
         for (var i = 0; i < players.length; i++) {
             var sc = score(players[i])
@@ -60,6 +97,18 @@ PlasmoidItem {
         if (player && players.indexOf(player) >= 0 && score(player) >= topScore) return   // keep on a tie
         player = top || mpris.currentPlayer || null
     }
+
+    // Tell miku-gauged which playback is shown, so Miku Visualizer can follow the same one.
+    readonly property string selectedTitle: hasPlayer ? String(player.track || "") : ""
+    function shareSelection() {
+        var x = new XMLHttpRequest()
+        x.open("POST", "http://127.0.0.1:47811/media/select")
+        x.setRequestHeader("Content-Type", "application/json")
+        x.send(JSON.stringify({ title: selectedTitle, pinned: pinnedKey !== "" }))
+    }
+    onSelectedTitleChanged: shareSelection()
+    onPinnedKeyChanged: shareSelection()
+    Timer { interval: 5000; repeat: true; running: true; onTriggered: root.shareSelection() }   // survives a service restart
     onPlayersChanged: pick()
     Timer { interval: 500; repeat: true; running: true; triggeredOnStart: true; onTriggered: root.pick() }
     readonly property bool hasPlayer: player !== null && player !== undefined
@@ -417,6 +466,44 @@ PlasmoidItem {
             Text {
                 text: root.hasPlayer && root.player.volume >= 0 ? Math.round(root.player.volume * 100) + "%" : "n/a"
                 color: root.teal; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter
+            }
+        }
+
+        // ---- playback selector: ‹ 1/3 › (click the counter to go back to automatic) ----
+        Row {
+            visible: root.hasPlayer
+            anchors.right: parent.right
+            anchors.rightMargin: view.pad
+            y: view.height - view.line * 2.4
+            height: view.line
+            spacing: fm.averageCharacterWidth * 0.6
+            readonly property bool many: root.groups.length > 1
+            Text {
+                text: "\u{F0141}"          // chevron left
+                font.family: root.nerd; font.pixelSize: view.px * 1.25
+                height: view.line; verticalAlignment: Text.AlignVCenter
+                opacity: parent.many ? 1 : 0.35
+                color: prevHover.hovered && parent.many ? root.pink : root.teal
+                HoverHandler { id: prevHover; cursorShape: parent.parent.many ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                TapHandler { onTapped: root.step(-1) }
+            }
+            Text {
+                text: (Math.max(0, root.groupIndexOf(root.player)) + 1) + "/" + Math.max(1, root.groups.length)
+                font.family: root.mono; font.pixelSize: view.px
+                height: view.line; verticalAlignment: Text.AlignVCenter
+                // pink while a playback is chosen by hand, teal while automatic
+                color: counterHover.hovered && root.pinnedKey !== "" ? root.fg : (root.pinnedKey !== "" ? root.pink : root.teal)
+                HoverHandler { id: counterHover; cursorShape: root.pinnedKey !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                TapHandler { onTapped: root.unpin() }
+            }
+            Text {
+                text: "\u{F0142}"          // chevron right
+                font.family: root.nerd; font.pixelSize: view.px * 1.25
+                height: view.line; verticalAlignment: Text.AlignVCenter
+                opacity: parent.many ? 1 : 0.35
+                color: nextHover.hovered && parent.many ? root.pink : root.teal
+                HoverHandler { id: nextHover; cursorShape: parent.parent.many ? Qt.PointingHandCursor : Qt.ArrowCursor }
+                TapHandler { onTapped: root.step(1) }
             }
         }
 

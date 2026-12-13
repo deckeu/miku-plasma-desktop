@@ -92,7 +92,35 @@ PlasmoidItem {
     property var player: null
     readonly property bool playing: !!player && player.playbackStatus === Mpris.PlaybackStatus.Playing
     readonly property real rate: player && player.rate > 0 ? player.rate : 1
+    // Miku Player shares which playback it shows (picked automatically, or by its ‹ 1/3 › arrows).
+    // The visualizer follows the same one; without Miku Player it picks on its own.
+    property string selTitle: ""
+    property bool selPinned: false
+    function readSelection() {
+        var x = new XMLHttpRequest()
+        x.onreadystatechange = function () {
+            if (x.readyState !== XMLHttpRequest.DONE) return
+            try { var r = JSON.parse(x.responseText); root.selTitle = r.title || ""; root.selPinned = r.pinned === true }
+            catch (e) { root.selTitle = ""; root.selPinned = false }
+            root.checkPlayback()
+        }
+        x.open("GET", api + "/media/selected")
+        x.send()
+    }
+    Timer { interval: 1000; repeat: true; running: Plasmoid.configuration.showSticker; triggeredOnStart: true; onTriggered: root.readSelection() }
+    function selectedPlayer() {
+        if (!selTitle) return null
+        var best = null
+        for (var i = 0; i < players.length; i++) {
+            var c = players[i]
+            if (c && c.track && (String(c.track) === selTitle) && (!best || score(c) > score(best))) best = c
+        }
+        return best
+    }
+
     function checkPlayback() {
+        var sel = selectedPlayer()
+        if (sel) { player = sel; return }
         var top = null, topScore = -1
         for (var i = 0; i < players.length; i++) {
             var sc = score(players[i])
@@ -128,7 +156,7 @@ PlasmoidItem {
     }
     Timer {
         interval: 2000; repeat: true; triggeredOnStart: true
-        running: Plasmoid.configuration.showSticker && root.musicOnly
+        running: Plasmoid.configuration.showSticker && root.musicOnly && !root.selPinned
         onTriggered: root.askMusic()
         onRunningChanged: if (!running) { root.musicPlaying = false; root.musicTitle = "" }
     }
@@ -139,8 +167,30 @@ PlasmoidItem {
             if (players[i] && players[i].track && (musicTitle === players[i].track || musicTitle.indexOf(players[i].track) >= 0)) return players[i]
         return null
     }
-    readonly property bool stickerWanted: musicOnly ? musicPlaying : playing
-    readonly property real stickerRate: musicOnly ? (musicPlayer && musicPlayer.rate > 0 ? musicPlayer.rate : 1) : rate
+    // Chosen by hand in Miku Player: only that playback counts (is it playing, is it music).
+    // Automatic: music anywhere wins, as above.
+    property bool pinnedIsMusic: false
+    property string pinnedAsked: ""
+    function askPinned() {
+        if (!selPinned || !musicOnly || !selTitle) { pinnedIsMusic = false; pinnedAsked = ""; return }
+        if (pinnedAsked === selTitle) return
+        pinnedAsked = selTitle
+        var want = selTitle
+        var x = new XMLHttpRequest()
+        x.onreadystatechange = function () {
+            if (x.readyState !== XMLHttpRequest.DONE || want !== root.selTitle) return
+            try { root.pinnedIsMusic = JSON.parse(x.responseText).music === true } catch (e) { root.pinnedIsMusic = false }
+        }
+        x.open("GET", api + "/media?title=" + encodeURIComponent(want))
+        x.send()
+    }
+    onSelTitleChanged: { pinnedIsMusic = false; pinnedAsked = ""; askPinned() }
+    onSelPinnedChanged: askPinned()
+    onMusicOnlyChanged: { pinnedAsked = ""; askPinned() }
+
+    readonly property bool stickerWanted: selPinned ? (playing && (!musicOnly || pinnedIsMusic))
+                                        : (musicOnly ? musicPlaying : playing)
+    readonly property real stickerRate: (musicOnly && !selPinned) ? (musicPlayer && musicPlayer.rate > 0 ? musicPlayer.rate : 1) : rate
     Timer { interval: 500; repeat: true; running: Plasmoid.configuration.showSticker; triggeredOnStart: true; onTriggered: root.checkPlayback() }
 
     readonly property url stickerFolder: {
