@@ -8,6 +8,7 @@ import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.private.mpris as Mpris
 import org.kde.kirigami as Kirigami
+import org.kde.plasma.plasma5support as P5Support
 
 PlasmoidItem {
     id: root
@@ -69,6 +70,68 @@ PlasmoidItem {
     readonly property bool active: hasPlayer && (player.playbackStatus !== Mpris.PlaybackStatus.Stopped || !!player.track)
     readonly property string songKey: hasPlayer ? (player.track + "\u0001" + player.artist) : ""
 
+    // ---- source: which service or app is playing ----
+    // Plasma's player object has no page URL, so the widget asks D-Bus for every player's
+    // metadata (title + URL) when the song changes and matches it by title. The URL tells
+    // YouTube from Apple Music in a browser; without one, the app's own name is shown.
+    property string sourceUrl: ""
+    P5Support.DataSource {
+        id: busReader
+        engine: "executable"
+        connectedSources: []
+        onNewData: (src, data) => {
+            disconnectSource(src)
+            var url = "", lines = String(data["stdout"] || "").split("\n")
+            var want = root.hasPlayer ? String(root.player.track || "") : ""
+            for (var i = 0; i < lines.length; i++) {
+                try {
+                    var m = JSON.parse(lines[i]).data
+                    var t = m["xesam:title"] ? String(m["xesam:title"].data) : ""
+                    var u = m["xesam:url"] ? String(m["xesam:url"].data) : ""
+                    if (!u) continue
+                    // Browser titles may carry extras like "(16) … - YouTube"; containment is enough.
+                    if (want && (t === want || t.indexOf(want) >= 0)) { url = u; break }
+                    if (!url) url = ""
+                } catch (e) {}
+            }
+            root.sourceUrl = url
+        }
+    }
+    function readSource() {
+        busReader.connectSource("for n in $(busctl --user list --no-legend 2>/dev/null | awk '{print $1}' | grep '^org.mpris.MediaPlayer2\\.'); do "
+            + "busctl --user -j get-property \"$n\" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player Metadata 2>/dev/null; echo; done # " + Date.now())
+    }
+    Timer { id: sourceDelay; interval: 600; onTriggered: root.readSource() }   // let the metadata settle first
+    readonly property string identity: hasPlayer ? String(player.identity || "") : ""
+    onIdentityChanged: sourceDelay.restart()
+
+    // Known services by web address, then known apps by name. Icons are Nerd Font glyphs.
+    readonly property var source: {
+        var host = ""
+        var m = /^[a-z]+:\/\/([^\/:?#]+)/i.exec(sourceUrl)
+        if (m) host = m[1].toLowerCase().replace(/^www\./, "").replace(/^m\./, "")
+        function on(d) { return host === d || host.slice(-(d.length + 1)) === "." + d }
+        if (on("music.youtube.com"))  return { name: "YouTube Music", icon: "\u{F05C3}" }
+        if (on("youtube.com") || on("youtu.be")) return { name: "YouTube", icon: "\u{F05C3}" }
+        if (on("music.apple.com"))    return { name: "Apple Music",   icon: "\u{F0035}" }
+        if (on("spotify.com"))        return { name: "Spotify",       icon: "\u{F04C7}" }
+        if (on("soundcloud.com"))     return { name: "SoundCloud",    icon: "\u{F04C1}" }
+        if (on("twitch.tv"))          return { name: "Twitch",        icon: "\u{F0543}" }
+        if (on("netflix.com"))        return { name: "Netflix",       icon: "\u{F0746}" }
+        if (on("vimeo.com"))          return { name: "Vimeo",         icon: "\u{F0857}" }
+        if (on("bandcamp.com"))       return { name: "Bandcamp",      icon: "\u{F2D5}" }
+        if (on("deezer.com"))         return { name: "Deezer",        icon: "\u{F075A}" }
+        if (on("tidal.com"))          return { name: "TIDAL",         icon: "\u{F075A}" }
+        if (host && host !== "localhost") return { name: host,        icon: "\u{F059F}" }
+        var id = identity, low = id.toLowerCase()
+        if (low.indexOf("spotify") >= 0) return { name: "Spotify",    icon: "\u{F04C7}" }
+        if (low.indexOf("cider") >= 0 || low.indexOf("apple music") >= 0) return { name: "Apple Music", icon: "\u{F0035}" }
+        if (low.indexOf("firefox") >= 0) return { name: "Firefox",    icon: "\u{F0239}" }
+        if (low.indexOf("chrom") >= 0)   return { name: id,           icon: "\u{F02AF}" }
+        if (low.indexOf("vlc") >= 0)     return { name: "VLC",        icon: "\u{F057C}" }
+        return { name: id || "Unknown", icon: "\u{F075A}" }
+    }
+
     // ---- steady clock ----
     // Browser players often report 0/0 or a short looping chunk between real updates.
     // Real readings (length ≥ 30 s) re-anchor the clock; in between it keeps counting while
@@ -119,7 +182,7 @@ PlasmoidItem {
             url = stickers.get(Math.floor(Math.random() * stickers.count), "fileUrl").toString()
         sticker = url
     }
-    onSongKeyChanged: pickSticker()   // a new random sticker per song, never the same twice
+    onSongKeyChanged: { pickSticker(); sourceDelay.restart() }   // a new random sticker per song, never the same twice
 
     // ---------------------------------------------------------------- view
     fullRepresentation: Item {
@@ -151,7 +214,7 @@ PlasmoidItem {
             id: box
             x: 0; y: view.line * 0.5
             width: view.width - (sticker.visible ? sticker.width + view.pad : 0)
-            height: view.line * (root.hasPlayer ? 3.2 : 1.6)
+            height: view.line * (root.hasPlayer ? 4.2 : 1.6)   // title, artist, source
             color: "transparent"
             border.color: root.teal
             border.width: Math.max(1, view.px * 0.12)
@@ -177,15 +240,17 @@ PlasmoidItem {
                 width: box.width - view.pad * 2
                 Repeater {
                     model: [ { icon: "\u{F0386}", label: "TITLE  :", value: root.hasPlayer ? (root.player.track || "Unknown") : "", color: root.fg, bold: true },
-                             { icon: "\u{F0803}", label: "ARTIST :", value: root.hasPlayer ? (root.player.artist || "Unknown") : "", color: root.pink, bold: false } ]
+                             { icon: "\u{F0803}", label: "ARTIST :", value: root.hasPlayer ? (root.player.artist || "Unknown") : "", color: root.pink, bold: false },
+                             { icon: root.source.icon, label: "", value: root.source.name, color: root.dim, bold: false, solo: true } ]
                     delegate: Row {
                         required property var modelData
                         height: view.line
                         spacing: fm.averageCharacterWidth
                         Text { text: modelData.icon; color: root.teal; font.family: root.nerd; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
-                        Text { text: modelData.label; color: root.teal; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
+                        Text { visible: !modelData.solo; text: modelData.label; color: root.teal; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
                         Text {
-                            width: box.width - view.pad * 2 - fm.averageCharacterWidth * 13
+                            // The source row has no label, so its name starts right after the icon.
+                            width: box.width - view.pad * 2 - fm.averageCharacterWidth * (modelData.solo ? 4 : 13)
                             text: modelData.value; elide: Text.ElideRight
                             color: modelData.color; font.bold: modelData.bold
                             font.family: root.mono; font.pixelSize: view.px
