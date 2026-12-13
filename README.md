@@ -20,6 +20,7 @@ Plasma widgets can't read system files, listen to audio or run long commands the
 | `GET /media?title=…` | whether that track is a song or a video: music services by address, YouTube by the video's own category (one request to youtube.com per video, cached), else clues in the title and channel |
 | `GET /media/playing` | whether music is playing on any player right now (music wins over a video playing at the same time) |
 | `POST /media/select`, `GET /media/selected` | the playback shown in Miku Player (chosen automatically or with its ‹ 1/3 › arrows), so Miku Visualizer follows the same one |
+| `GET /media/format?title=…` | sample rate and bit depth that playback's app hands to the sound system (from its PipeWire stream), plus TIDAL's quality tier |
 | `GET /bars?n=N[&src=selected]` | the latest cava frame (N bars, 0–1000), of all sound output or, with `src=selected`, only of the playback selected in Miku Player (that app or browser tab alone, via PipeWire; all output if it can't be matched). cava runs only while a visualizer is asking, and stops 3 s after the last request |
 | `POST /pump/pct/<n>`, `POST /pump/auto` | set the AIO pump speed (never below 50 %) or hand it back to the BIOS curve |
 

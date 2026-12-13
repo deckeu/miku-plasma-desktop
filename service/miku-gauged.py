@@ -321,20 +321,26 @@ def _streams():
         if pr.get("media.class") != "Stream/Output/Audio":
             continue
         clean = lambda v: re.sub(r"[\u200e\u200f\u202a-\u202e]", "", str(v or "")).replace("\xa0", " ").strip()
+        fmt = ((info.get("params") or {}).get("Format") or [{}])[0]
         out.append({"serial": str(pr.get("object.serial") or o.get("id")), "state": info.get("state"),
+                    "format": fmt.get("format") or "", "rate": fmt.get("rate") or 0,
                     "name": clean(pr.get("media.name")),
                     "app": " ".join(clean(pr.get(k)).lower() for k in ("application.name", "node.name", "application.process.binary"))})
     return out
 
 
-def _resolve_target():
-    title = _selected["title"]
+def _resolve_target(title=None):
+    st = _find_stream(_selected["title"] if title is None else title)
+    return st["serial"] if st else "auto"
+
+
+def _find_stream(title):
     if not title:
-        return "auto"
+        return None
     ps = _players()
     chosen = [p for p in ps if p["title"] == title or (len(title) > 3 and title in p["title"])]
     if not chosen:
-        return "auto"
+        return None
     urls = {p["url"] for p in chosen if p["url"]}
     titles = {p["title"] for p in ps if p["title"] and (p in chosen or (p["url"] and p["url"] in urls))}
     apps = set()
@@ -347,14 +353,46 @@ def _resolve_target():
     for st in streams:                                   # browser tab: by title
         n = st["name"].lower()
         if n and any(n == t or t in n or n in t for t in titles):
-            return st["serial"]
+            return st
     browsers = ("firefox", "chrom", "brave", "vivaldi", "opera", "edge", "librewolf", "zen")
     for st in streams:                                   # app: by name (not browsers: tabs differ)
         if any(b in st["app"] for b in browsers):
             continue
         if any(a and len(a) > 2 and (a in st["app"] or st["app"].split(" ")[0] in a) for a in apps):
-            return st["serial"]
-    return "auto"
+            return st
+    return None
+
+
+# GET /media/format?title=…  →  the sample rate and bit depth the playback's app hands to the
+# sound system (browsers and most apps send 48 kHz 32-bit float, whatever the source file is),
+# plus TIDAL's own quality tier when the player reports one.
+_FMT_BITS = {"S16": (16, False), "S24": (24, False), "S24_32": (24, False), "S32": (32, False),
+             "F32": (32, True), "F64": (64, True), "U8": (8, False)}
+_TIDAL_TIERS = {"low": "AAC 96", "high": "AAC 320", "lossless": "FLAC 16/44.1",
+                "hi_res": "Hi-Res FLAC", "hi_res_lossless": "Hi-Res FLAC"}
+_format_cache = {}
+
+
+def media_format(title):
+    st = _find_stream(title)
+    res = {"rate": 0, "bits": 0, "float": False, "tier": ""}
+    if st and st["rate"]:
+        f = re.sub(r"(LE|BE|P)$", "", st["format"].upper())
+        bits, flt = _FMT_BITS.get(f, (0, False))
+        res.update(rate=st["rate"], bits=bits, float=flt)
+    elif title in _format_cache:          # paused: the stream may be gone, keep the last reading
+        res.update({k: _format_cache[title][k] for k in ("rate", "bits", "float")})
+    for p in _players():
+        if p["title"] == title or (len(title) > 3 and title in p["title"]):
+            q = p.get("quality", "").lower()
+            if q:
+                res["tier"] = _TIDAL_TIERS.get(q, q.upper())
+                break
+    if res["rate"]:
+        _format_cache[title] = res
+        if len(_format_cache) > 200:
+            _format_cache.pop(next(iter(_format_cache)))
+    return res
 
 
 def target_worker():
@@ -406,7 +444,8 @@ def _players():
         md = prop("org.mpris.MediaPlayer2.Player", "Metadata") or {}
         g = lambda k: (md.get(k) or {}).get("data")
         artist = g("xesam:artist")
-        out.append({"bus": n, "title": str(g("xesam:title") or ""), "url": str(g("xesam:url") or ""),
+        out.append({"bus": n, "quality": str(g("custom:audioQuality.quality") or ""),
+                    "title": str(g("xesam:title") or ""), "url": str(g("xesam:url") or ""),
                     "artist": ", ".join(artist) if isinstance(artist, list) else str(artist or ""),
                     "length": int(g("mpris:length") or 0),
                     "identity": str(prop("org.mpris.MediaPlayer2", "Identity") or ""),
@@ -522,6 +561,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/media/selected"):
             self._send(200, json.dumps(dict(_selected, stream=_bars_target["source"],
                                             bars=_bars_want["src"])).encode())
+            return
+        if self.path.startswith("/media/format"):
+            m = re.search(r"[?&]title=([^&]*)", self.path)
+            self._send(200, json.dumps(media_format(urllib.parse.unquote(m.group(1)) if m else "")).encode())
             return
         if self.path.startswith("/media/playing"):
             self._send(200, json.dumps(media_playing()).encode())

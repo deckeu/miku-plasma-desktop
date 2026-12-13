@@ -106,7 +106,8 @@ PlasmoidItem {
         x.setRequestHeader("Content-Type", "application/json")
         x.send(JSON.stringify({ title: selectedTitle, pinned: pinnedKey !== "" }))
     }
-    onSelectedTitleChanged: shareSelection()
+    onSelectedTitleChanged: { shareSelection(); formatText = ""; formatDelay.restart() }
+    Timer { id: formatDelay; interval: 800; onTriggered: root.readFormat() }
     onPinnedKeyChanged: shareSelection()
     Timer { interval: 5000; repeat: true; running: true; onTriggered: root.shareSelection() }   // survives a service restart
     onPlayersChanged: pick()
@@ -173,7 +174,28 @@ PlasmoidItem {
             + "busctl --user -j get-property \"$n\" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player Metadata 2>/dev/null; echo; done # " + Date.now())
     }
     Timer { id: sourceDelay; interval: 600; onTriggered: root.readSource() }   // let the metadata settle first
-    Timer { interval: 3000; repeat: true; running: root.hasPlayer; onTriggered: root.readSource() }
+    Timer { interval: 3000; repeat: true; running: root.hasPlayer; onTriggered: { root.readSource(); root.readFormat() } }
+
+    // Sample rate and bit depth the playback's app hands to the sound system (from miku-gauged,
+    // which finds its PipeWire stream), plus TIDAL's quality tier. Shown after the service name.
+    property string formatText: ""
+    function readFormat() {
+        if (!selectedTitle) { formatText = ""; return }
+        var want = selectedTitle
+        var x = new XMLHttpRequest()
+        x.onreadystatechange = function () {
+            if (x.readyState !== XMLHttpRequest.DONE || want !== root.selectedTitle) return
+            try {
+                var f = JSON.parse(x.responseText), parts = []
+                if (f.rate > 0) parts.push((f.rate % 1000 === 0 ? f.rate / 1000 : (f.rate / 1000).toFixed(1)) + " kHz")
+                if (f.bits > 0) parts.push(f.bits + "-bit" + (f.float ? " float" : ""))
+                if (f.tier) parts.push(f.tier)
+                root.formatText = parts.join(" · ")
+            } catch (e) { root.formatText = "" }
+        }
+        x.open("GET", "http://127.0.0.1:47811/media/format?title=" + encodeURIComponent(want))
+        x.send()
+    }
     readonly property string identity: hasPlayer ? String(player.identity || "") : ""
     onIdentityChanged: sourceDelay.restart()
 
@@ -327,6 +349,12 @@ PlasmoidItem {
                     Text {
                         text: root.source.name; color: root.pink; font.bold: true
                         font.family: root.mono; font.pixelSize: view.px
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        visible: root.formatText !== ""
+                        text: "· " + root.formatText; color: root.dim
+                        font.family: root.mono; font.pixelSize: view.px * 0.85
                         anchors.verticalCenter: parent.verticalCenter
                     }
                 }
