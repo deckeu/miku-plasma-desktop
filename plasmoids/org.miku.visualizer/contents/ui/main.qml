@@ -103,29 +103,45 @@ PlasmoidItem {
     }
     onPlayersChanged: checkPlayback()
 
-    // Song or video? Asked from miku-gauged once per track (it checks the service, YouTube's own
-    // category, or clues in the title). Only needed when the sticker is set to "music only".
+    // "Only music": miku-gauged answers every 2 s whether music is playing anywhere. Music has
+    // priority, so a song keeps the sticker on even with a video playing on top. This also sees
+    // a browser music tab (Apple Music…) that the media controls no longer list, through its
+    // audio stream. The service caches each track's answer, so a check costs ~50 ms.
     readonly property bool musicOnly: Plasmoid.configuration.stickerWhen === "music"
-    readonly property string track: player ? String(player.track || "") : ""
-    property bool isMusic: false
-    property string askedFor: ""
-    function askKind() {
-        if (!musicOnly || !track) { isMusic = false; askedFor = ""; return }
-        if (askedFor === track) return
-        askedFor = track
-        var want = track
+    property bool musicPlaying: false
+    property string musicTitle: ""
+    property bool asking: false
+    function askMusic() {
+        if (asking) return
+        asking = true
         var x = new XMLHttpRequest()
         x.onreadystatechange = function () {
-            if (x.readyState !== XMLHttpRequest.DONE || want !== root.track) return
-            try { root.isMusic = JSON.parse(x.responseText).music === true } catch (e) { root.isMusic = false }
+            if (x.readyState !== XMLHttpRequest.DONE) return
+            root.asking = false
+            try {
+                var r = JSON.parse(x.responseText)
+                root.musicPlaying = r.music === true
+                root.musicTitle = r.title || ""
+            } catch (e) { root.musicPlaying = false; root.musicTitle = "" }
         }
-        x.open("GET", api + "/media?title=" + encodeURIComponent(want))
+        x.open("GET", api + "/media/playing")
         x.send()
     }
-    Timer { id: kindDelay; interval: 800; onTriggered: root.askKind() }   // let the metadata settle
-    onTrackChanged: { isMusic = false; kindDelay.restart() }
-    onMusicOnlyChanged: { askedFor = ""; kindDelay.restart() }
-    readonly property bool stickerWanted: playing && (!musicOnly || isMusic)
+    Timer {
+        interval: 2000; repeat: true; triggeredOnStart: true
+        running: Plasmoid.configuration.showSticker && root.musicOnly
+        onTriggered: root.askMusic()
+        onRunningChanged: if (!running) { root.musicPlaying = false; root.musicTitle = "" }
+    }
+    // The player the music comes from, if the media controls list it (for its speed).
+    readonly property var musicPlayer: {
+        if (!musicTitle) return null
+        for (var i = 0; i < players.length; i++)
+            if (players[i] && players[i].track && (musicTitle === players[i].track || musicTitle.indexOf(players[i].track) >= 0)) return players[i]
+        return null
+    }
+    readonly property bool stickerWanted: musicOnly ? musicPlaying : playing
+    readonly property real stickerRate: musicOnly ? (musicPlayer && musicPlayer.rate > 0 ? musicPlayer.rate : 1) : rate
     Timer { interval: 500; repeat: true; running: Plasmoid.configuration.showSticker; triggeredOnStart: true; onTriggered: root.checkPlayback() }
 
     readonly property url stickerFolder: {
@@ -194,7 +210,7 @@ PlasmoidItem {
             Behavior on opacity { NumberAnimation { duration: 400 } }
             visible: opacity > 0.001
             playing: visible
-            speed: root.rate
+            speed: root.stickerRate
             cache: false
             smooth: true
         }

@@ -369,6 +369,10 @@ def media_kind(title):
         pick = next((p for p in ps if p["status"] == "Playing"), None)
     if pick is None:
         return {"music": None, "why": "no player"}
+    return _decide(pick)
+
+
+def _decide(pick):
     key = pick["url"] or (pick["identity"] + "\x01" + pick["title"])
     if key in _media_cache:
         return _media_cache[key]
@@ -398,6 +402,45 @@ def media_kind(title):
     return res
 
 
+# Browsers report only their latest tab to the media controls, so a music tab playing behind a
+# video is invisible there. The sound server still lists every tab as its own audio stream,
+# named after the tab ("Apple Music - …"), so running streams are checked as well.
+STREAM_MUSIC = ("apple music", "youtube music", "spotify", "soundcloud", "deezer", "tidal",
+                "bandcamp", "amazon music", "pandora")
+
+
+def _music_streams():
+    try:
+        objs = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True, timeout=3).stdout)
+    except Exception:
+        return []
+    found = []
+    for o in objs:
+        info = o.get("info") or {}
+        pr = info.get("props") or {}
+        if pr.get("media.class") != "Stream/Output/Audio" or info.get("state") != "running":
+            continue
+        name = re.sub(r"[\u200e\u200f\u202a-\u202e]", "", str(pr.get("media.name") or "")).replace("\xa0", " ")
+        app = (str(pr.get("application.name") or "") + " " + str(pr.get("application.process.binary") or "")).lower()
+        if any(k in name.lower() for k in STREAM_MUSIC) or any(a in app for a in MUSIC_APPS):
+            found.append(name or app.strip())
+    return found
+
+
+def media_playing():
+    """Is music playing anywhere right now? Music has priority: one music source is enough,
+    even with a video playing on top of it."""
+    for p in _players():
+        if p["status"] == "Playing":
+            r = _decide(p)
+            if r.get("music"):
+                return {"music": True, "title": p["title"], "why": r["why"]}
+    streams = _music_streams()
+    if streams:
+        return {"music": True, "title": "", "why": "audio stream: " + streams[0]}
+    return {"music": False, "title": "", "why": "no music playing"}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"                # keep-alive: the widget reuses one connection
     # Send each reply at once. Without this, headers and body go out as two small packets
@@ -420,6 +463,9 @@ class Handler(BaseHTTPRequestHandler):
             with _lock:
                 body = _bars
             self._send(200, body)
+            return
+        if self.path.startswith("/media/playing"):
+            self._send(200, json.dumps(media_playing()).encode())
             return
         if self.path.startswith("/media"):
             m = re.search(r"[?&]title=([^&]*)", self.path)
