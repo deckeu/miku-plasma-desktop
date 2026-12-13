@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Effects
 import QtCore
 import Qt.labs.folderlistmodel
 import org.kde.plasma.plasmoid
@@ -160,8 +161,13 @@ PlasmoidItem {
 
         AnimatedImage {
             id: dancer
-            visible: opacity > 0
-            opacity: root.stickerEnabled && root.stickerShown && root.sticker !== "" ? 1 : 0
+            // Opacity and brightness from the settings; the brightness effect only runs when it isn't "normal".
+            readonly property real setOpacity: Math.max(0, Math.min(100, Plasmoid.configuration.stickerOpacity)) / 100
+            readonly property real setBrightness: Math.max(-100, Math.min(100, Plasmoid.configuration.stickerBrightness)) / 100
+            layer.enabled: setBrightness !== 0
+            layer.effect: MultiEffect { brightness: dancer.setBrightness }
+            visible: opacity > 0.001
+            opacity: root.stickerEnabled && root.stickerShown && root.sticker !== "" ? setOpacity : 0
             Behavior on opacity { NumberAnimation { duration: 400 } }
             source: root.stickerEnabled && root.sticker !== "" ? root.sticker : ""
             x: full.stickerLeft ? 0 : full.side

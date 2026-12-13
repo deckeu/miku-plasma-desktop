@@ -1,6 +1,7 @@
 import QtQuick
 import QtQml
 import QtQuick.Layouts
+import QtQuick.Effects
 import QtCore
 import Qt.labs.folderlistmodel
 import org.kde.plasma.plasmoid
@@ -198,7 +199,13 @@ PlasmoidItem {
         // ---- dancing sticker, right of the box ----
         AnimatedImage {
             id: sticker
-            visible: Plasmoid.configuration.showStickers && root.hasPlayer && root.sticker !== ""
+            // Opacity and brightness from the settings; the brightness effect only runs when it isn't "normal".
+            readonly property real setOpacity: Math.max(0, Math.min(100, Plasmoid.configuration.stickerOpacity)) / 100
+            readonly property real setBrightness: Math.max(-100, Math.min(100, Plasmoid.configuration.stickerBrightness)) / 100
+            layer.enabled: setBrightness !== 0
+            layer.effect: MultiEffect { brightness: sticker.setBrightness }
+            visible: Plasmoid.configuration.showStickers && root.hasPlayer && root.sticker !== "" && setOpacity > 0
+            opacity: setOpacity
             source: visible ? root.sticker : ""
             anchors.right: parent.right
             y: 0
