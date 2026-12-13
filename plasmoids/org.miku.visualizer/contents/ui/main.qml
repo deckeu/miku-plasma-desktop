@@ -77,15 +77,29 @@ PlasmoidItem {
         onObjectAdded: (i, o) => { if (o.container) root.players = root.players.concat([o.container]) }
         onObjectRemoved: (i, o) => { root.players = root.players.filter(function (c) { return c !== o.container }) }
     }
-    property bool playing: false
-    property real rate: 1
+    // Same choice as Miku Player: score every player and follow the best one, so both stickers
+    // always dance to the same player at the same speed.
+    function score(c) {
+        if (!c) return -1
+        var s = 0
+        if (c.playbackStatus === Mpris.PlaybackStatus.Playing) s += 1000
+        else if (c.playbackStatus === Mpris.PlaybackStatus.Paused) s += 300
+        if (c.length >= 30e6) s += 100
+        if (c.artUrl && c.artUrl.toString() !== "") s += 50
+        if (c.track) s += 5
+        return s
+    }
+    property var player: null
+    readonly property bool playing: !!player && player.playbackStatus === Mpris.PlaybackStatus.Playing
+    readonly property real rate: player && player.rate > 0 ? player.rate : 1
     function checkPlayback() {
-        var on = false, r = 1
+        var top = null, topScore = -1
         for (var i = 0; i < players.length; i++) {
-            var c = players[i]
-            if (c && c.playbackStatus === Mpris.PlaybackStatus.Playing) { on = true; if (c.rate > 0) r = c.rate; if (c.rate !== 1) break }
+            var sc = score(players[i])
+            if (sc > topScore) { top = players[i]; topScore = sc }
         }
-        playing = on; rate = r
+        if (player && players.indexOf(player) >= 0 && score(player) >= topScore) return   // keep on a tie
+        player = top || mpris.currentPlayer || null
     }
     onPlayersChanged: checkPlayback()
     Timer { interval: 500; repeat: true; running: Plasmoid.configuration.showSticker; triggeredOnStart: true; onTriggered: root.checkPlayback() }
