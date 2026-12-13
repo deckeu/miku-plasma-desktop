@@ -153,8 +153,10 @@ PlasmoidItem {
         Layout.minimumWidth: Kirigami.Units.gridUnit * 3
         Layout.minimumHeight: Kirigami.Units.gridUnit * 3
 
-        // With a sticker the gauge sits on the right as a square; the sticker gets the space left of it.
+        // With a sticker the gauge is a square at one end; the sticker gets the rest of the width,
+        // on the side chosen in the settings, and hugs the gauge.
         readonly property real side: root.stickerEnabled ? Math.min(height, width) : 0
+        readonly property bool stickerLeft: Plasmoid.configuration.stickerSide !== "right"
 
         AnimatedImage {
             id: dancer
@@ -162,13 +164,12 @@ PlasmoidItem {
             opacity: root.stickerEnabled && root.stickerShown && root.sticker !== "" ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: 400 } }
             source: root.stickerEnabled && root.sticker !== "" ? root.sticker : ""
-            anchors.right: gaugeView.left
-            anchors.verticalCenter: gaugeView.verticalCenter
-            anchors.verticalCenterOffset: -full.side * 0.05
+            x: full.stickerLeft ? 0 : full.side
+            y: (full.height - height) / 2 - full.side * 0.05
             width: Math.max(0, full.width - full.side)
             height: full.side * 0.62
             fillMode: Image.PreserveAspectFit
-            horizontalAlignment: Image.AlignRight
+            horizontalAlignment: full.stickerLeft ? Image.AlignRight : Image.AlignLeft
             playing: visible
             speed: root.stickerSpeed
             cache: false
@@ -177,10 +178,10 @@ PlasmoidItem {
 
         GaugeView {
             id: gaugeView
-            anchors.right: parent.right
-            anchors.top: parent.top
-            anchors.bottom: parent.bottom
-            width: root.stickerEnabled ? full.side : parent.width
+            x: root.stickerEnabled && full.stickerLeft ? full.width - width : 0
+            y: 0
+            height: full.height
+            width: root.stickerEnabled ? full.side : full.width
         }
     }
 

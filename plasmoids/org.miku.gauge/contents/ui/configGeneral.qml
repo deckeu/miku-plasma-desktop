@@ -13,6 +13,7 @@ KCM.SimpleKCM {
     property alias cfg_stickerMinMbps: stickerMinSpin.value
     property alias cfg_stickerMinPct: stickerPctSpin.value
     property alias cfg_stickerFolder: stickerFolderField.text
+    property string cfg_stickerSide
 
     Kirigami.FormLayout {
         QQC2.ComboBox {
@@ -57,7 +58,18 @@ KCM.SimpleKCM {
         QQC2.CheckBox {
             id: stickerBox
             Kirigami.FormData.label: i18n("Sticker:")
-            text: i18n("Dancing sticker on the left (desktop only)")
+            text: i18n("Dancing sticker (desktop only)")
+        }
+        QQC2.ComboBox {
+            id: sideBox
+            Kirigami.FormData.label: i18n("Sticker side:")
+            enabled: stickerBox.checked
+            textRole: "text"
+            valueRole: "value"
+            model: [ { text: i18n("Left of the gauge"), value: "left" },
+                     { text: i18n("Right of the gauge"), value: "right" } ]
+            Component.onCompleted: currentIndex = Math.max(0, indexOfValue(cfg_stickerSide))
+            onActivated: cfg_stickerSide = currentValue
         }
         QQC2.SpinBox {
             id: stickerMinSpin

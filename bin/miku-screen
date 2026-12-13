@@ -31,7 +31,7 @@ FX=$(calc 'W*0.012'); FY=$(calc 'H*0.021'); FW=$(calc 'W*0.43'); FH=$(calc 'H*0.
 KEYS='{"org.miku.fetch": ["greeting", "showSwatches"],
        "org.miku.visualizer": ["bars", "interval", "colors", "smoothing"],
        "org.miku.player": ["title", "stickerFolder", "showStickers"],
-       "org.miku.gauge": ["kind", "maxMbps", "minKbps", "scale", "interval", "showSticker", "stickerMinMbps", "stickerMinPct", "stickerFolder"]}'
+       "org.miku.gauge": ["kind", "maxMbps", "minKbps", "scale", "interval", "showSticker", "stickerMinMbps", "stickerMinPct", "stickerFolder", "stickerSide"]}'
 saved=$(qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "
 var keys = $KEYS, out = [];
 desktops().forEach(function (d) {
