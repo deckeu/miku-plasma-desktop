@@ -8,6 +8,8 @@ KCM.SimpleKCM {
     property alias cfg_interval: intervalSpin.value
     property alias cfg_colors: colorsField.text
     property alias cfg_smoothing: smoothSpin.value
+    property alias cfg_showSticker: stickerBox.checked
+    property alias cfg_stickerFolder: stickerFolderField.text
     Kirigami.FormLayout {
         QQC2.SpinBox {
             id: barsSpin
@@ -32,6 +34,17 @@ KCM.SimpleKCM {
             id: colorsField
             Kirigami.FormData.label: i18n("Gradient, bottom to top:")
             placeholderText: "#1e6fd9,#2a8fe0,#39c5bb,#86cecb,#d7f5f2"
+        }
+        QQC2.CheckBox {
+            id: stickerBox
+            Kirigami.FormData.label: i18n("Sticker:")
+            text: i18n("Dancing sticker behind the bars while music plays")
+        }
+        QQC2.TextField {
+            id: stickerFolderField
+            Kirigami.FormData.label: i18n("Sticker folder:")
+            placeholderText: "~/.config/miku-desktop/gifs"
+            enabled: stickerBox.checked
         }
     }
 }

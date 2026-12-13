@@ -7,6 +7,8 @@
     <entry name="bars" type="Int"><default>0</default></entry>
     <entry name="interval" type="Int"><default>16</default></entry>
     <entry name="smoothing" type="Int"><default>25</default></entry>
+    <entry name="showSticker" type="Bool"><default>true</default></entry>
+    <entry name="stickerFolder" type="String"><default></default></entry>
     <entry name="colors" type="String"><default>#1e6fd9,#2a8fe0,#39c5bb,#86cecb,#d7f5f2</default></entry>
   </group>
 </kcfg>

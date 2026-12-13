@@ -1,5 +1,9 @@
 import QtQuick
+import QtQml
 import QtQuick.Layouts
+import QtCore
+import Qt.labs.folderlistmodel
+import org.kde.plasma.private.mpris as Mpris
 import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.kirigami as Kirigami
@@ -61,6 +65,59 @@ PlasmoidItem {
         }
     }
 
+    // ---- dancing sticker behind the bars ----
+    // Shown only while some player is playing; dances at that player's speed (0.5×, 2×…)
+    // and changes to another random sticker every 60–240 s.
+    Mpris.Mpris2Model { id: mpris }
+    property var players: []
+    Instantiator {
+        model: mpris
+        delegate: QtObject { required property var container }
+        onObjectAdded: (i, o) => { if (o.container) root.players = root.players.concat([o.container]) }
+        onObjectRemoved: (i, o) => { root.players = root.players.filter(function (c) { return c !== o.container }) }
+    }
+    property bool playing: false
+    property real rate: 1
+    function checkPlayback() {
+        var on = false, r = 1
+        for (var i = 0; i < players.length; i++) {
+            var c = players[i]
+            if (c && c.playbackStatus === Mpris.PlaybackStatus.Playing) { on = true; if (c.rate > 0) r = c.rate; if (c.rate !== 1) break }
+        }
+        playing = on; rate = r
+    }
+    onPlayersChanged: checkPlayback()
+    Timer { interval: 500; repeat: true; running: Plasmoid.configuration.showSticker; triggeredOnStart: true; onTriggered: root.checkPlayback() }
+
+    readonly property url stickerFolder: {
+        var f = Plasmoid.configuration.stickerFolder
+        var home = StandardPaths.writableLocation(StandardPaths.HomeLocation).toString()
+        if (!f) return home + "/.config/miku-desktop/gifs"
+        if (f.indexOf("~/") === 0) return home + f.slice(1)
+        return f.indexOf("file://") === 0 ? f : "file://" + f
+    }
+    FolderListModel {
+        id: stickers
+        folder: Plasmoid.configuration.showSticker ? root.stickerFolder : ""
+        nameFilters: ["*.gif"]
+        showDirs: false
+        onCountChanged: if (root.sticker === "") root.pickSticker()
+    }
+    property string sticker: ""
+    function pickSticker() {
+        if (stickers.count === 0) { sticker = ""; return }
+        var url = sticker, tries = 0
+        while ((url === sticker || url === "") && tries++ < 8)
+            url = stickers.get(Math.floor(Math.random() * stickers.count), "fileUrl").toString()
+        sticker = url
+    }
+    Timer {
+        running: Plasmoid.configuration.showSticker
+        repeat: true
+        interval: 60000 + Math.floor(Math.random() * 180001)
+        onTriggered: { root.pickSticker(); interval = 60000 + Math.floor(Math.random() * 180001) }
+    }
+
     fullRepresentation: Item {
         id: view
         Layout.preferredWidth: Kirigami.Units.gridUnit * 30
@@ -75,6 +132,27 @@ PlasmoidItem {
         Component.onCompleted: root.barCount = count
         readonly property real step: width / count
         readonly property real barW: step * 0.75
+        clip: true      // a wide sticker in a narrow widget is cut at the edges, never squashed
+
+        // Drawn first, so the bars are on top. Full widget height, centred; its width follows the
+        // GIF's own proportions whatever the widget's width.
+        AnimatedImage {
+            id: dancer
+            readonly property real aspect: implicitHeight > 0 ? implicitWidth / implicitHeight : 1
+            height: view.height
+            width: height * aspect
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            fillMode: Image.Stretch
+            source: Plasmoid.configuration.showSticker && root.sticker !== "" ? root.sticker : ""
+            opacity: Plasmoid.configuration.showSticker && root.playing && root.sticker !== "" ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: 400 } }
+            visible: opacity > 0
+            playing: visible
+            speed: root.rate
+            cache: false
+            smooth: true
+        }
 
         Repeater {
             model: view.count
