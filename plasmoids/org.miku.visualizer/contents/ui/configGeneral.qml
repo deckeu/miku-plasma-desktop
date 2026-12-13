@@ -7,6 +7,7 @@ KCM.SimpleKCM {
     property alias cfg_bars: barsSpin.value
     property alias cfg_interval: intervalSpin.value
     property alias cfg_colors: colorsField.text
+    property alias cfg_barOpacity: barOpacitySlider.value
     property alias cfg_smoothing: smoothSpin.value
     property alias cfg_showSticker: stickerBox.checked
     property alias cfg_stickerFolder: stickerFolderField.text
@@ -37,6 +38,12 @@ KCM.SimpleKCM {
             id: colorsField
             Kirigami.FormData.label: i18n("Gradient, bottom to top:")
             placeholderText: "#1e6fd9,#2a8fe0,#39c5bb,#86cecb,#d7f5f2"
+        }
+        Row {
+            Kirigami.FormData.label: i18n("Bar opacity:")
+            spacing: Kirigami.Units.smallSpacing
+            QQC2.Slider { id: barOpacitySlider; from: 5; to: 100; stepSize: 5 }
+            QQC2.Label { text: barOpacitySlider.value + " %"; anchors.verticalCenter: parent.verticalCenter }
         }
         QQC2.CheckBox {
             id: stickerBox

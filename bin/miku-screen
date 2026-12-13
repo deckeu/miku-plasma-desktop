@@ -29,7 +29,7 @@ FX=$(calc 'W*0.012'); FY=$(calc 'H*0.021'); FW=$(calc 'W*0.43'); FH=$(calc 'H*0.
 # still being removed takes up room and Plasma would push its replacement somewhere else:
 #   1. remember each widget's settings and remove it;  2. add them all back where they belong.
 KEYS='{"org.miku.fetch": ["greeting", "showSwatches"],
-       "org.miku.visualizer": ["bars", "interval", "colors", "smoothing", "showSticker", "stickerFolder", "stickerWhen", "stickerOpacity", "stickerBrightness"],
+       "org.miku.visualizer": ["bars", "interval", "colors", "barOpacity", "smoothing", "showSticker", "stickerFolder", "stickerWhen", "stickerOpacity", "stickerBrightness"],
        "org.miku.player": ["title", "stickerFolder", "showStickers", "stickerOpacity", "stickerBrightness"],
        "org.miku.gauge": ["kind", "maxMbps", "minKbps", "scale", "interval", "showSticker", "stickerMinMbps", "stickerMinPct", "stickerFolder", "stickerSide", "stickerOpacity", "stickerBrightness"]}'
 saved=$(qdbus-qt6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "

@@ -214,6 +214,11 @@ PlasmoidItem {
             smooth: true
         }
 
+        // All bars sit in one layer so the opacity setting fades them as a whole.
+        Item {
+            id: barsLayer
+            anchors.fill: parent
+            opacity: Math.max(5, Math.min(100, Plasmoid.configuration.barOpacity)) / 100
         Repeater {
             model: view.count
             delegate: Item {
@@ -239,6 +244,7 @@ PlasmoidItem {
                     }
                 }
             }
+        }
         }
     }
 }
