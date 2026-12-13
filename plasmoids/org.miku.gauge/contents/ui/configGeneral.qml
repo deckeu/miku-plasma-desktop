@@ -98,7 +98,7 @@ KCM.SimpleKCM {
         QQC2.ComboBox {
             id: trafficBox
             Kirigami.FormData.label: i18n("Count:")
-            enabled: netKind
+            visible: netKind
             textRole: "text"
             valueRole: "value"
             model: [ { text: i18n("All traffic on the network card"), value: "all" },
@@ -111,19 +111,19 @@ KCM.SimpleKCM {
         QQC2.SpinBox {
             id: maxSpin
             Kirigami.FormData.label: i18n("Full at (Mb/s):")
-            enabled: netKind
+            visible: netKind
             from: 1; to: 100000; stepSize: 10; editable: true
         }
         QQC2.SpinBox {
             id: minSpin
             Kirigami.FormData.label: i18n("Empty below (kb/s):")
-            enabled: netKind
+            visible: netKind
             from: 1; to: 1000000; editable: true
         }
         QQC2.ComboBox {
             id: scaleBox
             Kirigami.FormData.label: i18n("Scale:")
-            enabled: netKind
+            visible: netKind
             textRole: "text"
             valueRole: "value"
             model: [ { text: i18n("Logarithmic (light traffic still visible)"), value: "log" },
