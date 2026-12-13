@@ -62,6 +62,10 @@ PlasmoidItem {
     Timer { interval: 500; repeat: true; running: true; triggeredOnStart: true; onTriggered: root.pick() }
     readonly property bool hasPlayer: player !== null && player !== undefined
     readonly property bool playing: hasPlayer && player.playbackStatus === Mpris.PlaybackStatus.Playing
+    // Playback speed (0.5×, 1×, 2×…). Players that don't report it count as 1×.
+    readonly property real rate: hasPlayer && player.rate > 0 ? player.rate : 1
+    // Nothing to show: no player at all, or one that is stopped with no track loaded.
+    readonly property bool active: hasPlayer && (player.playbackStatus !== Mpris.PlaybackStatus.Stopped || !!player.track)
     readonly property string songKey: hasPlayer ? (player.track + "\u0001" + player.artist) : ""
 
     // ---- steady clock ----
@@ -79,7 +83,7 @@ PlasmoidItem {
         if (songKey !== clockSong) { clockSong = songKey; clockPos = 0; clockLen = 0; clockAt = now }
         var p = player.position, l = player.length
         if (l >= 30e6 && p >= 0 && p <= l) { clockPos = p; clockLen = l }
-        else if (playing) clockPos += (now - clockAt) * 1000
+        else if (playing) clockPos += (now - clockAt) * 1000 * rate
         clockAt = now
         if (clockLen > 0) clockPos = Math.min(clockPos, clockLen)
     }
@@ -123,6 +127,11 @@ PlasmoidItem {
         Layout.preferredHeight: Kirigami.Units.gridUnit * 32
         Layout.minimumWidth: Kirigami.Units.gridUnit * 14
         Layout.minimumHeight: Kirigami.Units.gridUnit * 12
+
+        // Fade the whole widget out when nothing is on the player.
+        opacity: root.active ? 1 : 0
+        enabled: root.active
+        Behavior on opacity { NumberAnimation { duration: 500 } }
 
         readonly property real px: Math.max(8, Math.min(height / 30, width / 34))
         readonly property real line: px * 1.4
@@ -197,7 +206,10 @@ PlasmoidItem {
             width: height
             fillMode: Image.PreserveAspectFit
             horizontalAlignment: Image.AlignRight
+            // Dances at the playback speed (2× song → 2× dance) and freezes on its frame when paused.
             playing: visible
+            paused: !root.playing
+            speed: root.rate
             cache: false
             smooth: true
         }
