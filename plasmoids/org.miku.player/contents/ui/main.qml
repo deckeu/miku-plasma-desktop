@@ -214,7 +214,7 @@ PlasmoidItem {
             id: box
             x: 0; y: view.line * 0.5
             width: view.width - (sticker.visible ? sticker.width + view.pad : 0)
-            height: view.line * (root.hasPlayer ? 4.2 : 1.6)   // title, artist, source
+            height: view.line * (root.hasPlayer ? 3.2 : 1.6)
             color: "transparent"
             border.color: root.teal
             border.width: Math.max(1, view.px * 0.12)
@@ -222,6 +222,7 @@ PlasmoidItem {
 
             // title sitting on the top border, like the terminal frame
             Rectangle {
+                id: titleBadge
                 x: view.px * 1.2; y: -height / 2
                 width: boxTitle.implicitWidth + view.px; height: boxTitle.implicitHeight
                 color: "#0e1a1f"; radius: height / 3; opacity: 0.85
@@ -234,23 +235,46 @@ PlasmoidItem {
                 }
             }
 
+            // second label on the border: the service's icon and name (YouTube, Apple Music…)
+            Rectangle {
+                visible: root.hasPlayer
+                x: titleBadge.x + titleBadge.width + view.px * 0.5; y: -height / 2
+                width: Math.min(sourceRow.implicitWidth + view.px * 1.4, box.width - x - view.px)
+                height: titleBadge.height
+                color: "#0e1a1f"; radius: height / 3; opacity: 0.85
+                clip: true
+                Row {
+                    id: sourceRow
+                    anchors.centerIn: parent
+                    spacing: fm.averageCharacterWidth * 0.8
+                    Text {
+                        text: root.source.icon; color: root.pink
+                        font.family: root.nerd; font.pixelSize: view.px
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                    Text {
+                        text: root.source.name; color: root.pink; font.bold: true
+                        font.family: root.mono; font.pixelSize: view.px
+                        anchors.verticalCenter: parent.verticalCenter
+                    }
+                }
+            }
+
             Column {
                 visible: root.hasPlayer
                 x: view.pad; y: view.line * 0.6
                 width: box.width - view.pad * 2
                 Repeater {
                     model: [ { icon: "\u{F0386}", label: "TITLE  :", value: root.hasPlayer ? (root.player.track || "Unknown") : "", color: root.fg, bold: true },
-                             { icon: "\u{F0803}", label: "ARTIST :", value: root.hasPlayer ? (root.player.artist || "Unknown") : "", color: root.pink, bold: false },
-                             { icon: root.source.icon, label: "", value: root.source.name, color: root.dim, bold: false, solo: true } ]
+                             { icon: "\u{F0803}", label: "ARTIST :", value: root.hasPlayer ? (root.player.artist || "Unknown") : "", color: root.pink, bold: false } ]
                     delegate: Row {
                         required property var modelData
                         height: view.line
                         spacing: fm.averageCharacterWidth
                         Text { text: modelData.icon; color: root.teal; font.family: root.nerd; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
-                        Text { visible: !modelData.solo; text: modelData.label; color: root.teal; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
+                        Text { text: modelData.label; color: root.teal; font.family: root.mono; font.pixelSize: view.px; height: view.line; verticalAlignment: Text.AlignVCenter }
                         Text {
-                            // The source row has no label, so its name starts right after the icon.
-                            width: box.width - view.pad * 2 - fm.averageCharacterWidth * (modelData.solo ? 4 : 13)
+                            width: box.width - view.pad * 2 - fm.averageCharacterWidth * 13
                             text: modelData.value; elide: Text.ElideRight
                             color: modelData.color; font.bold: modelData.bold
                             font.family: root.mono; font.pixelSize: view.px
