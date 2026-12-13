@@ -27,6 +27,11 @@ say "Data service (miku-gauged)"
 mkdir -p ~/.config/miku-desktop/gifs ~/.config/systemd/user
 install -m 755 service/miku-gauged.py ~/.config/miku-desktop/miku-gauged.py
 install -m 644 extras/internet-counter-setup.sh extras/miku-netcount.py ~/.config/miku-desktop/   # optional, run with sudo
+# Standard stickers: copied only if missing, so your own GIFs and deletions of extras you
+# added are left alone (a sticker you deleted comes back on the next install, though).
+for g in gifs/*.gif; do
+    [ -e "$g" ] && [ ! -e ~/.config/miku-desktop/gifs/"$(basename "$g")" ] && install -m 644 "$g" ~/.config/miku-desktop/gifs/
+done
 install -m 644 config/fastfetch/fetch-data.jsonc ~/.config/miku-desktop/fetch-data.jsonc
 install -m 644 service/miku-gauged.service ~/.config/systemd/user/miku-gauged.service
 systemctl --user daemon-reload
@@ -94,4 +99,4 @@ fi
 
 say "Done."
 echo "Add widgets any time: right-click the desktop or panel → Add Widgets… → search \"Miku\"."
-echo "Stickers for Miku Player go in ~/.config/miku-desktop/gifs (transparent GIFs)."
+echo "Stickers: ~/.config/miku-desktop/gifs (35 included; add or remove transparent GIFs as you like)."

@@ -54,7 +54,9 @@ Run `./install.sh` again to update, and `./uninstall.sh` to remove everything (y
 
 ### Stickers
 
-Miku Player shows a random transparent GIF for each song from `~/.config/miku-desktop/gifs/`. None are included: use your own. You can change the folder in the widget's settings.
+The stickers (Miku Player, the visualizer, and the gauges if enabled) are random transparent GIFs from `~/.config/miku-desktop/gifs/`. The installer puts 35 dancing Miku and Teto stickers there (the `gifs/` folder of this repo), without overwriting files you already have. Add your own or delete the ones you don't like; you can also pick another folder in each widget's settings.
+
+The included GIFs are fan-made stickers collected from Tenor; they belong to their creators and the characters to their owners (Crypton Future Media for Hatsune Miku). They're here for personal, non-commercial use. If you made one and want it removed, open an issue.
 
 ### AIO pump gauge (optional)
 
