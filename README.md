@@ -18,7 +18,7 @@ Plasma widgets can't read system files, listen to audio or run long commands the
 | `GET /state` | download/upload bits/s over a 1 s window (default-route interface), pump state; sampled every 33 ms |
 | `GET /fetch` | system info from `fastfetch --format json`, refreshed every 10 s; labels and icons come from your `~/.config/fastfetch/config.jsonc` |
 | `GET /media?title=…` | whether that track is a song or a video: music services by address, YouTube by the video's own category (one request to youtube.com per video, cached), else clues in the title and channel |
-| `GET /media/playing` | whether music is playing anywhere right now (music wins over a video playing at the same time); also sees browser music tabs that the media controls no longer list, through their audio streams (`pw-dump`) |
+| `GET /media/playing` | whether music is playing on any player right now (music wins over a video playing at the same time) |
 | `GET /bars?n=N` | the latest cava frame (N bars, 0–1000). cava runs only while a visualizer is asking, and stops 3 s after the last request |
 | `POST /pump/pct/<n>`, `POST /pump/auto` | set the AIO pump speed (never below 50 %) or hand it back to the BIOS curve |
 

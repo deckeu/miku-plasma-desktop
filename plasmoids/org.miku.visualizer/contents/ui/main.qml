@@ -103,10 +103,9 @@ PlasmoidItem {
     }
     onPlayersChanged: checkPlayback()
 
-    // "Only music": miku-gauged answers every 2 s whether music is playing anywhere. Music has
-    // priority, so a song keeps the sticker on even with a video playing on top. This also sees
-    // a browser music tab (Apple Music…) that the media controls no longer list, through its
-    // audio stream. The service caches each track's answer, so a check costs ~50 ms.
+    // "Only music": miku-gauged answers every 2 s whether music is playing on any player. Music
+    // has priority, so a song keeps the sticker on even with a video playing at the same time.
+    // The service caches each track's answer, so a check is cheap.
     readonly property bool musicOnly: Plasmoid.configuration.stickerWhen === "music"
     property bool musicPlaying: false
     property string musicTitle: ""
