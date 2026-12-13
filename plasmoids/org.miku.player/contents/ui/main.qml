@@ -68,40 +68,63 @@ PlasmoidItem {
     readonly property real rate: hasPlayer && player.rate > 0 ? player.rate : 1
     // Nothing to show: no player at all, or one that is stopped with no track loaded.
     readonly property bool active: hasPlayer && (player.playbackStatus !== Mpris.PlaybackStatus.Stopped || !!player.track)
-    readonly property string songKey: hasPlayer ? (player.track + "\u0001" + player.artist) : ""
+    readonly property string songKey: hasPlayer ? (info.track + "\u0001" + info.artist) : ""
 
     // ---- source: which service or app is playing ----
     // Plasma's player object has no page URL, so the widget asks D-Bus for every player's
     // metadata (title + URL) when the song changes and matches it by title. The URL tells
     // YouTube from Apple Music in a browser; without one, the app's own name is shown.
-    property string sourceUrl: ""
     P5Support.DataSource {
         id: busReader
         engine: "executable"
         connectedSources: []
         onNewData: (src, data) => {
             disconnectSource(src)
-            var url = "", lines = String(data["stdout"] || "").split("\n")
-            var want = root.hasPlayer ? String(root.player.track || "") : ""
+            var list = [], lines = String(data["stdout"] || "").split("\n")
             for (var i = 0; i < lines.length; i++) {
                 try {
                     var m = JSON.parse(lines[i]).data
-                    var t = m["xesam:title"] ? String(m["xesam:title"].data) : ""
-                    var u = m["xesam:url"] ? String(m["xesam:url"].data) : ""
-                    if (!u) continue
-                    // Browser titles may carry extras like "(16) … - YouTube"; containment is enough.
-                    if (want && (t === want || t.indexOf(want) >= 0)) { url = u; break }
-                    if (!url) url = ""
+                    var g = function (k) { return m[k] ? m[k].data : "" }
+                    var ar = g("xesam:artist")
+                    list.push({ title: String(g("xesam:title") || ""), url: String(g("xesam:url") || ""),
+                                artist: Array.isArray(ar) ? ar.join(", ") : String(ar || "") })
                 } catch (e) {}
             }
-            root.sourceUrl = url
+            root.busEntries = list
         }
     }
+    property var busEntries: []
+    // The page address of a player, found by its title (browser titles may carry extras).
+    function urlOf(c) {
+        if (!c || !c.track) return ""
+        var t = String(c.track)
+        for (var i = 0; i < busEntries.length; i++)
+            if (busEntries[i].url && (busEntries[i].title === t || busEntries[i].title.indexOf(t) >= 0 || t.indexOf(busEntries[i].title) >= 0))
+                return busEntries[i].url
+        return ""
+    }
+    readonly property string sourceUrl: hasPlayer ? urlOf(player) : ""
+
+    // Some sites (Apple Music in Firefox) show up twice: the entry that is really playing has
+    // only the page title, while a second entry for the same page has the song, artist and
+    // cover. Show the song info from that second entry; controls still go to the playing one.
+    readonly property var info: {
+        if (!hasPlayer || String(player.artist || "") !== "") return player
+        var u = urlOf(player)
+        if (!u) return player
+        for (var i = 0; i < players.length; i++) {
+            var c = players[i]
+            if (c && c !== player && String(c.artist || "") !== "" && c.track && urlOf(c) === u) return c
+        }
+        return player
+    }
+    readonly property url artUrl: !hasPlayer ? "" : (player.artUrl && player.artUrl.toString() !== "" ? player.artUrl : (info.artUrl || ""))
     function readSource() {
         busReader.connectSource("for n in $(busctl --user list --no-legend 2>/dev/null | awk '{print $1}' | grep '^org.mpris.MediaPlayer2\\.'); do "
             + "busctl --user -j get-property \"$n\" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player Metadata 2>/dev/null; echo; done # " + Date.now())
     }
     Timer { id: sourceDelay; interval: 600; onTriggered: root.readSource() }   // let the metadata settle first
+    Timer { interval: 3000; repeat: true; running: root.hasPlayer; onTriggered: root.readSource() }
     readonly property string identity: hasPlayer ? String(player.identity || "") : ""
     onIdentityChanged: sourceDelay.restart()
 
@@ -265,8 +288,8 @@ PlasmoidItem {
                 x: view.pad; y: view.line * 0.6
                 width: box.width - view.pad * 2
                 Repeater {
-                    model: [ { icon: "\u{F0386}", label: "TITLE  :", value: root.hasPlayer ? (root.player.track || "Unknown") : "", color: root.fg, bold: true },
-                             { icon: "\u{F0803}", label: "ARTIST :", value: root.hasPlayer ? (root.player.artist || "Unknown") : "", color: root.pink, bold: false } ]
+                    model: [ { icon: "\u{F0386}", label: "TITLE  :", value: root.hasPlayer ? (root.info.track || "Unknown") : "", color: root.fg, bold: true },
+                             { icon: "\u{F0803}", label: "ARTIST :", value: root.hasPlayer ? (root.info.artist || "Unknown") : "", color: root.pink, bold: false } ]
                     delegate: Row {
                         required property var modelData
                         height: view.line
@@ -313,14 +336,14 @@ PlasmoidItem {
         // ---- cover art ----
         Kirigami.ShadowedImage {
             id: art
-            visible: root.hasPlayer && root.player.artUrl.toString() !== ""
+            visible: root.hasPlayer && root.artUrl.toString() !== ""
             x: view.pad
             y: box.y + box.height + view.line
             readonly property real space: view.height - y - view.line * 4.6
             width: Math.max(0, Math.min(view.width * 0.6, space))
             height: width
             radius: view.px * 0.8
-            source: root.hasPlayer ? root.player.artUrl : ""
+            source: root.hasPlayer ? root.artUrl : ""
             fillMode: Image.PreserveAspectCrop
             sourceSize: Qt.size(width * 2, height * 2)
             asynchronous: true
