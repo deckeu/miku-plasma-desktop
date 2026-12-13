@@ -20,7 +20,7 @@ Plasma widgets can't read system files, listen to audio or run long commands the
 | `GET /media?title=…` | whether that track is a song or a video: music services by address, YouTube by the video's own category (one request to youtube.com per video, cached), else clues in the title and channel |
 | `GET /media/playing` | whether music is playing on any player right now (music wins over a video playing at the same time) |
 | `POST /media/select`, `GET /media/selected` | the playback shown in Miku Player (chosen automatically or with its ‹ 1/3 › arrows), so Miku Visualizer follows the same one |
-| `GET /bars?n=N` | the latest cava frame (N bars, 0–1000). cava runs only while a visualizer is asking, and stops 3 s after the last request |
+| `GET /bars?n=N[&src=selected]` | the latest cava frame (N bars, 0–1000), of all sound output or, with `src=selected`, only of the playback selected in Miku Player (that app or browser tab alone, via PipeWire; all output if it can't be matched). cava runs only while a visualizer is asking, and stops 3 s after the last request |
 | `POST /pump/pct/<n>`, `POST /pump/auto` | set the AIO pump speed (never below 50 %) or hand it back to the BIOS curve |
 
 It only listens on localhost. All Miku Gauges share one data feed (`contents/code/feed.js`, a QML `.pragma library`, loaded once per Plasma shell). However many gauges you add to the desktop and panel, the service gets one `/state` request per refresh.
@@ -62,7 +62,7 @@ This loads the `nct6775` driver at boot and lets the `wheel` group write to `pwm
 Right-click a widget → **Configure…**
 
 - **Miku Gauge:** what it shows, "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms). On the desktop, it can also show a **dancing sticker** on its left or right (your choice). For download/upload the sticker appears above a set speed (default 5 Mb/s); for the pump, above a set pump % (default: always), dances faster as the gauge fills (10 % → 200 % speed), and changes every 60–240 s. It uses the same sticker folder as Miku Player. Its opacity and brightness can be adjusted.
-- **Miku Visualizer:** number of bars (auto fits the width), refresh interval, glide (lower is snappier, higher is softer), gradient colours, bar opacity, and a **dancing sticker** behind the bars. The sticker is full height and keeps its proportions, shows during playback (or, if you choose, only when music is playing), follows the playback speed, and changes every 60–240 s. Its opacity and brightness can be adjusted.
+- **Miku Visualizer:** what to visualize (all sound output, or only the playback selected in Miku Player), number of bars (auto fits the width), refresh interval, glide (lower is snappier, higher is softer), gradient colours, bar opacity, and a **dancing sticker** behind the bars. The sticker is full height and keeps its proportions, shows during playback (or, if you choose, only when music is playing), follows the playback speed, and changes every 60–240 s. Its opacity and brightness can be adjusted.
 - **Miku Player:** box title, sticker folder, stickers on or off, sticker opacity and brightness. With several playbacks, the ‹ 1/3 › arrows switch between them (click the counter to go back to automatic)
 - **Miku Fetch:** greeting text, colour swatches on or off
 

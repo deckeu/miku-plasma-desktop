@@ -11,7 +11,7 @@ serves the latest values as JSON on 127.0.0.1 only. It also lets the widget set 
   GET  /bars?n=<count>     -> latest audio visualizer frame (cava, 0-1000 per bar). cava only
                               runs while a widget keeps asking; it stops 3 s after the last request.
 """
-import collections, glob, json, os, pwd, re, urllib.parse, shutil, subprocess, threading, time
+import collections, glob, json, os, pwd, re, select, urllib.parse, shutil, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PORT = 47811
@@ -233,10 +233,11 @@ def fetcher():
 CAVA = shutil.which("cava") or "/home/linuxbrew/.linuxbrew/bin/cava"
 CAVA_CONF = os.path.expanduser("~/.cache/miku-desktop/cava-raw.conf")
 _bars = b"[]"
-_bars_want = {"n": 0, "at": 0.0}
+_bars_want = {"n": 0, "at": 0.0, "src": "all"}   # src: all output, or only the selected playback
+_bars_target = {"source": "auto"}                 # "auto" (everything) or one PipeWire stream's serial
 
 
-def cava_conf(n):
+def cava_conf(n, source="auto"):
     """Same feel as the terminal visualizer (~/.config/cava/config), but raw numbers out."""
     os.makedirs(os.path.dirname(CAVA_CONF), exist_ok=True)
     sens, noise = 110, 77
@@ -251,8 +252,8 @@ framerate = 60
 bars = {n}
 sensitivity = {sens}
 [input]
-method = pulse
-source = auto
+{"method = pulse" if source == "auto" else "method = pipewire"}
+source = {source}
 [output]
 method = raw
 raw_target = /dev/stdout
@@ -267,27 +268,104 @@ noise_reduction = {noise}
 
 def bars_worker():
     global _bars
-    proc, running_n = None, 0
+    proc, running_n, running_src, buf, last_data = None, 0, "", b"", 0.0
     while True:
         want_n, idle = _bars_want["n"], time.monotonic() - _bars_want["at"] > 3
-        if proc and (idle or want_n != running_n or proc.poll() is not None):
+        want_src = _bars_target["source"] if _bars_want["src"] == "selected" else "auto"
+        if proc and (idle or want_n != running_n or want_src != running_src or proc.poll() is not None):
             proc.kill(); proc.wait(); proc = None
             with _lock:
                 _bars = b"[]"
         if not proc and not idle and want_n > 0:
-            cava_conf(want_n)
+            cava_conf(want_n, want_src)
             proc = subprocess.Popen([CAVA, "-p", CAVA_CONF], stdout=subprocess.PIPE,
                                     stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-            running_n = want_n
+            running_n, running_src, buf, last_data = want_n, want_src, b"", time.monotonic()
         if not proc:
             time.sleep(0.2)
             continue
-        line = proc.stdout.readline()        # one frame per line, at 60 fps
-        if not line:
+        # A single stream goes quiet (no frames at all) when it pauses, so wait with a timeout
+        # instead of blocking; after half a second without frames the bars drop to zero.
+        r, _, _ = select.select([proc.stdout], [], [], 0.2)
+        if not r:
+            if time.monotonic() - last_data > 0.5:
+                with _lock:
+                    _bars = ("[" + ",".join(["0"] * running_n) + "]").encode()
             continue
-        vals = line.decode(errors="ignore").strip().rstrip(";")
+        chunk = os.read(proc.stdout.fileno(), 65536)
+        if not chunk:
+            continue
+        last_data = time.monotonic()
+        buf += chunk
+        *frames, buf = buf.split(b"\n")    # one frame per line, at 60 fps; keep the newest
+        frames = [f for f in frames if f.strip()]
+        if not frames:
+            continue
+        vals = frames[-1].decode(errors="ignore").strip().rstrip(";")
         with _lock:
             _bars = ("[" + vals.replace(";", ",") + "]").encode()
+
+
+# Which PipeWire stream belongs to the playback selected in Miku Player? Browser tabs are
+# matched by tab title (the browser's own media entry uses the tab title, and every tab is its
+# own stream named after it); apps by their name (tidal-hifi, spotify…). No match → all output.
+def _streams():
+    try:
+        objs = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True, timeout=3).stdout)
+    except Exception:
+        return []
+    out = []
+    for o in objs:
+        info = o.get("info") or {}
+        pr = info.get("props") or {}
+        if pr.get("media.class") != "Stream/Output/Audio":
+            continue
+        clean = lambda v: re.sub(r"[\u200e\u200f\u202a-\u202e]", "", str(v or "")).replace("\xa0", " ").strip()
+        out.append({"serial": str(pr.get("object.serial") or o.get("id")), "state": info.get("state"),
+                    "name": clean(pr.get("media.name")),
+                    "app": " ".join(clean(pr.get(k)).lower() for k in ("application.name", "node.name", "application.process.binary"))})
+    return out
+
+
+def _resolve_target():
+    title = _selected["title"]
+    if not title:
+        return "auto"
+    ps = _players()
+    chosen = [p for p in ps if p["title"] == title or (len(title) > 3 and title in p["title"])]
+    if not chosen:
+        return "auto"
+    urls = {p["url"] for p in chosen if p["url"]}
+    titles = {p["title"] for p in ps if p["title"] and (p in chosen or (p["url"] and p["url"] in urls))}
+    apps = set()
+    for p in chosen:
+        apps.add(p["bus"].split("org.mpris.MediaPlayer2.", 1)[-1].split(".")[0].lower())
+        apps.add(p["identity"].lower())
+    norm = lambda t: re.sub(r"[\u200e\u200f\u202a-\u202e]", "", t).replace("\xa0", " ").strip().lower()
+    titles = {norm(t) for t in titles if len(norm(t)) > 3}
+    streams = sorted(_streams(), key=lambda st: st["state"] != "running")      # running first
+    for st in streams:                                   # browser tab: by title
+        n = st["name"].lower()
+        if n and any(n == t or t in n or n in t for t in titles):
+            return st["serial"]
+    browsers = ("firefox", "chrom", "brave", "vivaldi", "opera", "edge", "librewolf", "zen")
+    for st in streams:                                   # app: by name (not browsers: tabs differ)
+        if any(b in st["app"] for b in browsers):
+            continue
+        if any(a and len(a) > 2 and (a in st["app"] or st["app"].split(" ")[0] in a) for a in apps):
+            return st["serial"]
+    return "auto"
+
+
+def target_worker():
+    while True:
+        busy = _bars_want["src"] == "selected" and time.monotonic() - _bars_want["at"] <= 3
+        if busy:
+            try:
+                _bars_target["source"] = _resolve_target()
+            except Exception:
+                _bars_target["source"] = "auto"
+        time.sleep(1.0 if busy else 0.5)
 
 
 # ---------------------------------------------------------------- song or video?
@@ -328,7 +406,7 @@ def _players():
         md = prop("org.mpris.MediaPlayer2.Player", "Metadata") or {}
         g = lambda k: (md.get(k) or {}).get("data")
         artist = g("xesam:artist")
-        out.append({"title": str(g("xesam:title") or ""), "url": str(g("xesam:url") or ""),
+        out.append({"bus": n, "title": str(g("xesam:title") or ""), "url": str(g("xesam:url") or ""),
                     "artist": ", ".join(artist) if isinstance(artist, list) else str(artist or ""),
                     "length": int(g("mpris:length") or 0),
                     "identity": str(prop("org.mpris.MediaPlayer2", "Identity") or ""),
@@ -436,12 +514,14 @@ class Handler(BaseHTTPRequestHandler):
             m = re.search(r"[?&]n=(\d+)", self.path)
             _bars_want["n"] = max(2, min(256, int(m.group(1)))) if m else (_bars_want["n"] or 32)
             _bars_want["at"] = time.monotonic()
+            _bars_want["src"] = "selected" if re.search(r"[?&]src=selected\b", self.path) else "all"
             with _lock:
                 body = _bars
             self._send(200, body)
             return
         if self.path.startswith("/media/selected"):
-            self._send(200, json.dumps(_selected).encode())
+            self._send(200, json.dumps(dict(_selected, stream=_bars_target["source"],
+                                            bars=_bars_want["src"])).encode())
             return
         if self.path.startswith("/media/playing"):
             self._send(200, json.dumps(media_playing()).encode())
@@ -488,5 +568,6 @@ if __name__ == "__main__":
     threading.Thread(target=sampler, daemon=True).start()
     threading.Thread(target=fetcher, daemon=True).start()
     threading.Thread(target=bars_worker, daemon=True).start()
+    threading.Thread(target=target_worker, daemon=True).start()
     ThreadingHTTPServer.daemon_threads = True
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

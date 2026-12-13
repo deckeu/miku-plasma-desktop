@@ -37,7 +37,7 @@ PlasmoidItem {
             if (x.status !== 200) return
             try { root.values = JSON.parse(x.responseText); glide.running = true } catch (e) {}
         }
-        x.open("GET", api + "/bars?n=" + barCount)
+        x.open("GET", api + "/bars?n=" + barCount + (Plasmoid.configuration.audioSource === "selected" ? "&src=selected" : ""))
         x.send()
     }
     Timer {

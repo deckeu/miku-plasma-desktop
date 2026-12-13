@@ -5,6 +5,7 @@ import org.kde.kcmutils as KCM
 
 KCM.SimpleKCM {
     property alias cfg_bars: barsSpin.value
+    property string cfg_audioSource
     property alias cfg_interval: intervalSpin.value
     property alias cfg_colors: colorsField.text
     property alias cfg_barOpacity: barOpacitySlider.value
@@ -15,6 +16,18 @@ KCM.SimpleKCM {
     property alias cfg_stickerOpacity: opacitySlider.value
     property alias cfg_stickerBrightness: brightSlider.value
     Kirigami.FormLayout {
+        QQC2.ComboBox {
+            id: sourceBox
+            Kirigami.FormData.label: i18n("Visualize:")
+            textRole: "text"
+            valueRole: "value"
+            model: [ { text: i18n("All sound output"), value: "all" },
+                     { text: i18n("Only the playback selected in Miku Player"), value: "selected" } ]
+            Component.onCompleted: currentIndex = Math.max(0, indexOfValue(cfg_audioSource))
+            onActivated: cfg_audioSource = currentValue
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.text: i18n("\"Only the selected playback\" listens to that app or browser tab alone. If it can't be found, all sound output is shown.")
+        }
         QQC2.SpinBox {
             id: barsSpin
             Kirigami.FormData.label: i18n("Bars:")
