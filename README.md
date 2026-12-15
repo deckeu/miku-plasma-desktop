@@ -63,10 +63,10 @@ The included GIFs are fan-made stickers collected from Tenor; they belong to the
 
 ### Miku Audio
 
-Three knobs for one sound output (the default one, or another picked with the ‹ › arrows on its label):
+Knobs and a selector for one sound output (the default one, or another picked with the ‹ › arrows on its label):
 
 - **Sample rate:** **AUTO** follows the playback: the output switches to each song's own rate (44.1 kHz for CDs, 96 kHz for hi-res…), so nothing is resampled. Or a fixed rate, from the list the hardware accepts; everything is then converted to it.
-- **Bit depth:** the sample formats the hardware accepts (for example 16-bit and 32-bit).
+- **Bit depth:** a sliding selector with the sample formats the hardware accepts (for example 16-bit and 32-bit): click one, or slide the highlight across.
 - **Volume:** drag or scroll; click it to mute. This is the sound system's volume for that output.
 
 Drag a knob up or down (or sideways), or scroll on it. Rate and bit depth are applied 1.5 s after you stop turning, as a WirePlumber rule in `~/.config/wireplumber/wireplumber.conf.d/95-miku-audio.conf`. It comes after your own rules, so it wins, and WirePlumber restarts to load it: **the sound pauses for about a second**. Delete that file and restart WirePlumber (`systemctl --user restart wireplumber`) to go back to your own settings.

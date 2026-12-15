@@ -225,10 +225,33 @@ PlasmoidItem {
                         readonly property bool isRate: index === 0
                         Layout.fillWidth: true; Layout.fillHeight: true
                         Layout.preferredWidth: isVol ? 1.35 : 1
+                        Layout.maximumWidth: index === 1 ? view.px * 6.5 * Math.max(2, root.fmtChoices.length) + view.px : -1
+                        Layout.minimumWidth: index === 1 ? view.px * 5.2 * Math.max(1, root.fmtChoices.length) : 0
                         spacing: view.px * 0.15
 
+                        readonly property bool isBits: index === 1
+                        Item { Layout.fillHeight: true; visible: col.isBits }    // centre the selector
+                        Switcher {
+                            visible: col.isBits
+                            Layout.fillWidth: true
+                            // room for "32-bit float" style labels: about 5.5 characters' width per option
+                            Layout.minimumWidth: view.px * 5.2 * Math.max(1, root.fmtChoices.length)
+                            Layout.maximumWidth: view.px * 6.5 * Math.max(1, root.fmtChoices.length)
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.preferredHeight: view.px * 2.2
+                            px: view.px
+                            font: root.mono
+                            options: root.fmtChoices.map(function (f) { return root.bitsText(f) })
+                            index: root.fmtWant >= 0 ? root.fmtWant : root.fmtNow
+                            isPending: root.fmtWant >= 0 && root.fmtWant !== root.fmtNow
+                            enabled: !root.applying
+                            opacity: enabled ? 1 : 0.5
+                            onPicked: (i) => { root.fmtWant = i; applyTimer.restart() }
+                        }
+                        Item { Layout.fillHeight: true; visible: col.isBits }
                         Knob {
                             id: k
+                            visible: !col.isBits
                             Layout.fillWidth: true; Layout.fillHeight: true
                             Layout.alignment: Qt.AlignHCenter
                             px: view.px
@@ -269,10 +292,10 @@ PlasmoidItem {
                             Layout.alignment: Qt.AlignHCenter
                             text: col.isVol ? (root.out && root.out["default"] ? i18n("default output") : i18n("not the default"))
                                 : root.applying ? i18n("applying…")
-                                : k.isPending ? i18n("sets in a moment")
+                                : (col.isBits ? root.fmtWant >= 0 && root.fmtWant !== root.fmtNow : k.isPending) ? i18n("sets in a moment")
                                 : !root.out || !root.out.rate ? i18n("idle")
                                 : i18n("now %1", col.isRate ? root.rateText(root.out.rate) : root.bitsText(root.out.format))
-                            color: root.applying || k.isPending ? root.pink : root.dim
+                            color: root.applying || (col.isBits ? root.fmtWant >= 0 && root.fmtWant !== root.fmtNow : k.isPending) ? root.pink : root.dim
                             font.family: root.mono; font.pixelSize: view.px * 0.75
                         }
                     }
