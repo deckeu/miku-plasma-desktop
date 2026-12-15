@@ -10,6 +10,9 @@ serves the latest values as JSON on 127.0.0.1 only. It also lets the widget set 
   POST /pump/auto          -> hand the pump back to the BIOS curve
   POST /pump/channel/<n>   -> which fan header the pump is on (1-7; 0 = detect: the fastest one)
   GET  /fetch              -> system info for the Miku Fetch widget (fastfetch data, every 10 s)
+  GET  /audio              -> audio outputs: volume, rate/format now, supported rates/formats
+  POST /audio/volume       -> {"name", "pct"} or {"name", "mute": "toggle"}   (needs X-Miku: 1)
+  POST /audio/config       -> {"name", "rate": "auto"|<Hz>, "format"}  WirePlumber rule + restart
   GET  /bars?n=<count>     -> latest audio visualizer frame (cava, 0-1000 per bar). cava only
                               runs while a widget keeps asking; it stops 3 s after the last request.
 """
@@ -632,6 +635,181 @@ def media_playing():
     return {"music": False, "title": "", "why": "no music playing"}
 
 
+# ---- audio outputs (Miku Audio widget) ------------------------------------------------------
+# Every PipeWire output (Audio/Sink) with its volume, the rate and sample format it runs at now,
+# and what its hardware accepts. Rate and bit depth are set with a WirePlumber rule of our own
+# (95-miku-audio.conf, after any rule of yours, so it wins) and a WirePlumber restart.
+AUDIO_STATE = os.path.expanduser("~/.config/miku-desktop/audio.json")
+AUDIO_RULES = os.path.expanduser("~/.config/wireplumber/wireplumber.conf.d/95-miku-audio.conf")
+STD_RATES = [44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000, 705600, 768000]
+# ALSA format names (as in /proc/asound) -> PipeWire names, and how to show them.
+ALSA_TO_PW = {"S16_LE": "S16LE", "S24_3LE": "S24LE", "S24_LE": "S24_32LE", "S32_LE": "S32LE",
+              "FLOAT_LE": "F32LE"}
+PW_BITS = {"S16LE": "16-bit", "S24LE": "24-bit", "S24_32LE": "24-bit (32)", "S32LE": "32-bit",
+           "F32LE": "32-bit float", "S16BE": "16-bit", "S24BE": "24-bit", "S32BE": "32-bit"}
+_audio_lock = threading.Lock()
+
+
+def _audio_conf():
+    try:
+        return json.load(open(AUDIO_STATE))
+    except (OSError, ValueError):
+        return {}
+
+
+def _hw_caps(card, dev):
+    """Rates and formats from the kernel's USB audio stream description, if there is one."""
+    rates, fmts = set(), []
+    for f in sorted(glob.glob(f"/proc/asound/card{card}/stream*")):
+        try:
+            txt = open(f).read().split("Capture:")[0]
+        except OSError:
+            continue
+        for m in re.finditer(r"Format: (\S+)", txt):
+            pw = ALSA_TO_PW.get(m.group(1))
+            if pw and pw not in fmts:
+                fmts.append(pw)
+        for m in re.finditer(r"Rates: ([0-9, ]+)", txt):
+            rates.update(int(r) for r in m.group(1).replace(" ", "").split(",") if r)
+    return sorted(rates), fmts
+
+
+def _choice_list(v):
+    """A pw-dump format/rate choice: a value, or {"default", "alt1", ...} / {"min", "max"}."""
+    if isinstance(v, dict):
+        return v
+    return {"default": v}
+
+
+def audio_state():
+    try:
+        dump = json.loads(subprocess.run(["pw-dump"], capture_output=True, text=True, timeout=3).stdout)
+    except Exception:
+        return {"outputs": [], "error": "pw-dump failed"}
+    default = ""
+    for o in dump:
+        if o.get("type") == "PipeWire:Interface:Metadata" and (o.get("props") or {}).get("metadata.name") == "default":
+            for m in o.get("metadata") or []:
+                if m.get("key") == "default.audio.sink":
+                    default = (m.get("value") or {}).get("name", "")
+    conf, outs = _audio_conf(), []
+    for o in dump:
+        info = o.get("info") or {}
+        p = info.get("props") or {}
+        if p.get("media.class") != "Audio/Sink":
+            continue
+        prm = info.get("params") or {}
+        vol, mute = None, False
+        for x in prm.get("Props") or []:
+            if "channelVolumes" in x:
+                cv = x["channelVolumes"]
+                vol = round((sum(cv) / len(cv)) ** (1 / 3), 3) if cv else None   # same scale as wpctl
+                mute = bool(x.get("mute"))
+        now = (prm.get("Format") or [{}])[0] if prm.get("Format") else {}
+        rates, fmts = [], []
+        if p.get("alsa.card") is not None:
+            rates, fmts = _hw_caps(p.get("alsa.card"), p.get("alsa.device"))
+        if not rates or not fmts:            # not USB: what the device node offers
+            for ef in prm.get("EnumFormat") or []:
+                if ef.get("mediaSubtype") != "raw":
+                    continue
+                fc, rc = _choice_list(ef.get("format")), _choice_list(ef.get("rate"))
+                if not fmts:
+                    fmts = [v for k, v in fc.items() if k != "default" and v in PW_BITS] \
+                        or ([fc["default"]] if fc.get("default") in PW_BITS else [])
+                if not rates:
+                    if "min" in rc and "max" in rc:
+                        rates = [r for r in STD_RATES if rc["min"] <= r <= rc["max"]]
+                    else:
+                        rates = sorted({v for v in rc.values() if isinstance(v, int)})
+        name = p.get("node.name", "")
+        c = conf.get(name, {})
+        outs.append({"serial": p.get("object.serial"), "id": o.get("id"), "name": name,
+                     "desc": p.get("node.description") or p.get("node.nick") or name,
+                     "default": name == default, "state": info.get("state"),
+                     "volume": vol, "mute": mute,
+                     "rate": now.get("rate"), "format": now.get("format"),
+                     "rates": rates, "formats": fmts, "bits": {f: PW_BITS.get(f, f) for f in fmts},
+                     "set_rate": c.get("rate", None), "set_format": c.get("format", None),
+                     # what the output is configured to (by any rule, yours or ours): a fixed rate
+                     # (0 = follows the playback) and a fixed format ("" = PipeWire's choice)
+                     "fixed_rate": int(p.get("audio.rate") or 0), "fixed_format": p.get("audio.format") or "",
+                     "managed": name in conf})
+    return {"outputs": outs, "applying": _audio_lock.locked()}
+
+
+def _write_audio_rules(conf):
+    lines = ["# Written by Miku Audio (the audio widget). Delete this file to undo its settings.",
+             "monitor.alsa.rules = ["]
+    for name, c in sorted(conf.items()):
+        props = []
+        if c.get("rate") == "auto":
+            rates = c.get("rates") or STD_RATES
+            props += ["audio.rate = 0", "audio.allowed-rates = [ " + " ".join(map(str, rates)) + " ]"]
+        elif isinstance(c.get("rate"), int):
+            props += [f"audio.rate = {c['rate']}", f"audio.allowed-rates = [ {c['rate']} ]"]
+        if c.get("format"):
+            props.append(f'audio.format = "{c["format"]}"')
+        if not props:
+            continue
+        lines += ["  {", f'    matches = [ {{ node.name = "{name}" }} ]',
+                  "    actions = { update-props = {"] + [f"      {x}" for x in props] + ["    } }", "  }"]
+    lines.append("]")
+    os.makedirs(os.path.dirname(AUDIO_RULES), exist_ok=True)
+    tmp = AUDIO_RULES + ".tmp"
+    open(tmp, "w").write("\n".join(lines) + "\n")
+    os.replace(tmp, AUDIO_RULES)
+
+
+def audio_configure(name, rate, fmt):
+    """rate: "auto" (follow the playback), a number, or None (leave it); fmt: a PipeWire format or None."""
+    out = next((o for o in audio_state()["outputs"] if o["name"] == name), None)
+    if not out:
+        return False
+    if rate not in (None, "auto") and (not isinstance(rate, int) or rate not in out["rates"]):
+        return False
+    if fmt is not None and fmt not in out["formats"]:
+        return False
+    if not _audio_lock.acquire(blocking=False):
+        return False
+    try:
+        conf = _audio_conf()
+        c = conf.get(name, {})
+        if rate is not None:
+            c["rate"] = rate
+            c["rates"] = out["rates"]
+        if fmt is not None:
+            c["format"] = fmt
+        conf[name] = c
+        tmp = AUDIO_STATE + ".tmp"
+        os.makedirs(os.path.dirname(AUDIO_STATE), exist_ok=True)
+        json.dump(conf, open(tmp, "w"))
+        os.replace(tmp, AUDIO_STATE)
+        _write_audio_rules(conf)
+        # WirePlumber reads its rules at start: restart it (sound pauses for about a second;
+        # volumes and the default output are kept by WirePlumber itself).
+        subprocess.run(["systemctl", "--user", "restart", "wireplumber"], timeout=15)
+        time.sleep(1.5)
+        return True
+    finally:
+        _audio_lock.release()
+
+
+def audio_volume(name, pct=None, mute=None):
+    out = next((o for o in audio_state()["outputs"] if o["name"] == name), None)
+    if not out:
+        return False
+    if pct is not None:
+        r = subprocess.run(["wpctl", "set-volume", str(out["id"]), f"{max(0, min(100, pct)) / 100:.3f}"],
+                           capture_output=True, timeout=3)
+        return r.returncode == 0
+    if mute is not None:
+        r = subprocess.run(["wpctl", "set-mute", str(out["id"]), "toggle" if mute == "toggle" else str(int(bool(mute)))],
+                           capture_output=True, timeout=3)
+        return r.returncode == 0
+    return False
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"                # keep-alive: the widget reuses one connection
     # Send each reply at once. Without this, headers and body go out as two small packets
@@ -672,6 +850,9 @@ class Handler(BaseHTTPRequestHandler):
             title = urllib.parse.unquote(m.group(1)) if m else ""
             self._send(200, json.dumps(media_kind(title)).encode())
             return
+        if self.path == "/audio":
+            self._send(200, json.dumps(audio_state(), separators=(",", ":")).encode())
+            return
         if self.path in ("/state", "/fetch"):
             with _lock:
                 body = _state if self.path == "/state" else _fetch
@@ -690,6 +871,26 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(200, b'{"ok": true}')
             except Exception:
                 self._send(400, b'{"ok": false}')
+            return
+        if self.path.startswith("/audio/"):
+            # Changes need the X-Miku header: the widgets send it, while a web page in a browser
+            # can't add it to a request to this PC (so a site can't turn the volume up).
+            if self.headers.get("X-Miku") != "1":
+                self._send(403, b'{"ok": false, "error": "missing X-Miku header"}')
+                return
+            try:
+                d = json.loads(raw or b"{}")
+            except ValueError:
+                d = {}
+            ok = False
+            if self.path == "/audio/volume":
+                ok = audio_volume(str(d.get("name") or ""), pct=d.get("pct") if isinstance(d.get("pct"), (int, float)) else None,
+                                  mute=d.get("mute"))
+            elif self.path == "/audio/config":
+                rate = d.get("rate")
+                rate = rate if rate == "auto" else (int(rate) if isinstance(rate, (int, float)) else None)
+                ok = audio_configure(str(d.get("name") or ""), rate, d.get("format") or None)
+            self._send(200 if ok else 400, json.dumps({"ok": ok}).encode())
             return
         h = hwmon()
         parts = self.path.strip("/").split("/")

@@ -7,7 +7,8 @@ A set of teal, Hatsune Miku–themed **KDE Plasma 6 widgets** for the desktop an
 | **Miku Fetch** | Your account picture next to fastfetch-style system info (OS, kernel, uptime, packages, DE, WM, shell, CPU, GPUs, memory, disk) and terminal colour swatches |
 | **Miku Visualizer** | Audio spectrum bars (cava) in a blue → teal → white gradient, 60 fps data gliding at your screen's refresh rate |
 | **Miku Player** | Now playing (any MPRIS player, browsers included): title, artist, cover art, a click-to-seek progress bar, controls, volume, and a random dancing sticker per song |
-| **Miku Gauge** | An arc gauge for **download speed**, **upload speed** or an **AIO pump**. It works on the desktop or as a ring in the panel |
+| **Miku Gauge** | An arc gauge for **download speed**, **upload speed**, an **AIO pump** or a **fan**. It works on the desktop or as a ring in the panel |
+| **Miku Audio** | Knobs for the sound output's **sample rate**, **bit depth** and **volume** (any PipeWire output: USB DAC, onboard, HDMI…) |
 
 ## How it works
 
@@ -23,13 +24,15 @@ Plasma widgets can't read system files, listen to audio or run long commands the
 | `GET /media/format?title=…` | the sample rate that playback's app hands to the sound system, read from its PipeWire stream (operating-system information only) |
 | `GET /bars?n=N[&src=selected]` | the latest cava frame (N bars, 0–1000), of all sound output or, with `src=selected`, only of the playback selected in Miku Player (that app or browser tab alone, via PipeWire; all output if it can't be matched). cava runs only while a visualizer is asking, and stops 3 s after the last request |
 | `POST /pump/pct/<n>`, `POST /pump/auto` | set the AIO pump speed (never below 50 %) or hand it back to the BIOS curve |
+| `GET /audio` | every sound output: volume, mute, the rate and format it runs at, what it's set to, and the rates and formats its hardware accepts |
+| `POST /audio/volume`, `POST /audio/config` | set an output's volume or mute; set its sample rate (or AUTO) and bit depth. Both need the `X-Miku: 1` header, which a web page can't send, so a site in your browser can't change your audio |
 
 It only listens on localhost. All Miku Gauges share one data feed (`contents/code/feed.js`, a QML `.pragma library`, loaded once per Plasma shell). However many gauges you add to the desktop and panel, the service gets one `/state` request per refresh.
 
 ## Requirements
 
 - KDE Plasma 6 (tested on Plasma 6.8, Qt 6, Wayland). Not Plasma 5. Miku Player uses Plasma's own media-player module, which a future Plasma release could change.
-- **PipeWire** as the sound server (default on most current distributions), with `pw-dump`
+- **PipeWire** with **WirePlumber** as the sound server (default on most current distributions), with `pw-dump` and `wpctl`
 - **systemd** (`busctl`), `python3`, `fastfetch`, `cava` 0.10 or newer, `curl`, `jq`, `kscreen-doctor`, `qdbus-qt6`, `kpackagetool6`
 - Fonts: **Noto Sans Mono** and **Symbols Nerd Font Mono** for the icons
 
@@ -57,6 +60,18 @@ Run `./install.sh` again to update, and `./uninstall.sh` to remove everything (y
 The stickers (Miku Player, the visualizer, and the gauges if enabled) are random transparent GIFs from `~/.config/miku-desktop/gifs/`. The installer puts 35 dancing Miku and Teto stickers there (the `gifs/` folder of this repo), without overwriting files you already have. Add your own or delete the ones you don't like; you can also pick another folder in each widget's settings.
 
 The included GIFs are fan-made stickers collected from Tenor; they belong to their creators and the characters to their owners (Crypton Future Media for Hatsune Miku). They're here for personal, non-commercial use. If you made one and want it removed, open an issue.
+
+### Miku Audio
+
+Three knobs for one sound output (the default one, or another picked with the ‹ › arrows on its label):
+
+- **Sample rate:** **AUTO** follows the playback: the output switches to each song's own rate (44.1 kHz for CDs, 96 kHz for hi-res…), so nothing is resampled. Or a fixed rate, from the list the hardware accepts; everything is then converted to it.
+- **Bit depth:** the sample formats the hardware accepts (for example 16-bit and 32-bit).
+- **Volume:** drag or scroll; click it to mute. This is the sound system's volume for that output.
+
+Drag a knob up or down (or sideways), or scroll on it. Rate and bit depth are applied 1.5 s after you stop turning, as a WirePlumber rule in `~/.config/wireplumber/wireplumber.conf.d/95-miku-audio.conf`. It comes after your own rules, so it wins, and WirePlumber restarts to load it: **the sound pauses for about a second**. Delete that file and restart WirePlumber (`systemctl --user restart wireplumber`) to go back to your own settings.
+
+What a setting really does depends on the device: it shows the rates and formats the hardware reports, and below each knob, what it's running at now.
 
 ### Fan gauges
 
@@ -92,6 +107,7 @@ Right-click a widget → **Configure…**
 - **Miku Visualizer:** what to visualize (all sound output, or only the playback selected in Miku Player), number of bars (auto fits the width), refresh interval, glide (lower is snappier, higher is softer), gradient colours, bar opacity, and a **dancing sticker** behind the bars. The sticker is full height and keeps its proportions, shows during playback (or, if you choose, only when music is playing), follows the playback speed, and changes every 60–240 s. Its opacity and brightness can be adjusted.
 - **Miku Player:** box title, sticker folder, stickers on or off, sticker opacity and brightness. With several playbacks, the ‹ 1/3 › arrows switch between them (click the counter to go back to automatic)
 - **Miku Fetch:** greeting text, colour swatches on or off
+- **Miku Audio:** which output it controls (the default one, or a specific one), title, how long to wait after turning a knob before applying rate or bit depth
 
 ## miku-screen
 

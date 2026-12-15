@@ -7,7 +7,7 @@ set -e
 cd "$(dirname "$0")"
 say() { printf '\033[1;38;2;57;197;187m==>\033[0m %s\n' "$*"; }
 
-for cmd in python3 fastfetch cava kpackagetool6 qdbus-qt6 kscreen-doctor jq busctl pw-dump curl; do
+for cmd in python3 fastfetch cava kpackagetool6 qdbus-qt6 kscreen-doctor jq busctl pw-dump wpctl curl; do
     command -v "$cmd" >/dev/null || echo "warning: '$cmd' not found (needed by some features, see README)"
 done
 
