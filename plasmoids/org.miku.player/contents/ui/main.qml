@@ -104,6 +104,7 @@ PlasmoidItem {
         var x = new XMLHttpRequest()
         x.open("POST", "http://127.0.0.1:47811/media/select")
         x.setRequestHeader("Content-Type", "application/json")
+        x.setRequestHeader("X-Miku", "1")      // the service refuses changes without it
         x.send(JSON.stringify({ title: selectedTitle, pinned: pinnedKey !== "" }))
     }
     onSelectedTitleChanged: { shareSelection(); formatText = ""; formatDelay.restart() }

@@ -223,6 +223,8 @@ PlasmoidItem {
                         required property int index
                         readonly property bool isVol: index === 2
                         readonly property bool isRate: index === 0
+                        // Bluetooth and virtual outputs pick their own rate and depth: volume only
+                        visible: isVol || (root.out !== null && root.out.tunable !== false)
                         Layout.fillWidth: true; Layout.fillHeight: true
                         Layout.preferredWidth: isVol ? 1.35 : 1
                         Layout.maximumWidth: index === 1 ? view.px * 6.5 * Math.max(2, root.fmtChoices.length) + view.px : -1

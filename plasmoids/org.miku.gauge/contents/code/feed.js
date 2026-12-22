@@ -63,5 +63,6 @@ function post(path) {
     var x = new XMLHttpRequest()
     x.onreadystatechange = function () { if (x.readyState === XMLHttpRequest.DONE) { lastStart = 0; tick() } }
     x.open("POST", API + path)
+    x.setRequestHeader("X-Miku", "1")      // the service refuses changes without it (keeps web pages out)
     x.send()
 }

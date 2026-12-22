@@ -11,10 +11,14 @@ serves the latest values as JSON on 127.0.0.1 only. It also lets the widget set 
   POST /pump/channel/<n>   -> which fan header the pump is on (1-7; 0 = detect: the fastest one)
   GET  /fetch              -> system info for the Miku Fetch widget (fastfetch data, every 10 s)
   GET  /audio              -> audio outputs: volume, rate/format now, supported rates/formats
-  POST /audio/volume       -> {"name", "pct"} or {"name", "mute": "toggle"}   (needs X-Miku: 1)
+  POST /audio/volume       -> {"name", "pct"} or {"name", "mute": "toggle"}
   POST /audio/config       -> {"name", "rate": "auto"|<Hz>, "format"}  WirePlumber rule + restart
-  GET  /bars?n=<count>     -> latest audio visualizer frame (cava, 0-1000 per bar). cava only
-                              runs while a widget keeps asking; it stops 3 s after the last request.
+  GET  /bars?n=<count>     -> latest audio visualizer frame (cava, 0-1000 per bar); optional
+                              &src=selected, &sens=<%>, &id=<widget>. Widgets asking for the same
+                              bars share one cava; it stops 3 s after the last request.
+
+Every POST needs the header "X-Miku: 1". The widgets send it; a web page open in a browser can't
+add it to a request to this PC, so no site can change the pump, the playback or the audio.
 """
 import collections, glob, json, os, pwd, re, select, urllib.parse, shutil, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -349,12 +353,10 @@ def fetcher():
 # ---------------------------------------------------------------- audio bars (Miku Visualizer)
 CAVA = shutil.which("cava") or "/home/linuxbrew/.linuxbrew/bin/cava"
 CAVA_CONF = os.path.expanduser("~/.cache/miku-desktop/cava-raw.conf")
-_bars = b"[]"
-_bars_want = {"n": 0, "at": 0.0, "src": "all"}   # src: all output, or only the selected playback
 _bars_target = {"source": "auto"}                 # "auto" (everything) or one PipeWire stream's serial
 
 
-def cava_conf(n, source="auto"):
+def cava_conf(n, source="auto", path=None, sensitivity=0):
     """Same feel as the terminal visualizer (~/.config/cava/config), but raw numbers out."""
     os.makedirs(os.path.dirname(CAVA_CONF), exist_ok=True)
     sens, noise = 110, 77
@@ -364,10 +366,10 @@ def cava_conf(n, source="auto"):
         m = re.search(r"^\s*noise_reduction\s*=\s*(\d+)", txt, re.M); noise = int(m.group(1)) if m else noise
     except OSError:
         pass
-    open(CAVA_CONF, "w").write(f"""[general]
+    open(path or CAVA_CONF, "w").write(f"""[general]
 framerate = 60
-bars = {n}
-sensitivity = {sens}
+bars = {n + n % 2}
+sensitivity = {sensitivity or sens}
 [input]
 {"method = pulse" if source == "auto" else "method = pipewire"}
 source = {source}
@@ -383,44 +385,117 @@ noise_reduction = {noise}
 """)
 
 
-def bars_worker():
-    global _bars
-    proc, running_n, running_src, buf, last_data = None, 0, "", b"", 0.0
-    while True:
-        want_n, idle = _bars_want["n"], time.monotonic() - _bars_want["at"] > 3
-        want_src = _bars_target["source"] if _bars_want["src"] == "selected" else "auto"
-        if proc and (idle or want_n != running_n or want_src != running_src or proc.poll() is not None):
-            proc.kill(); proc.wait(); proc = None
-            with _lock:
-                _bars = b"[]"
-        if not proc and not idle and want_n > 0:
-            cava_conf(want_n, want_src)
-            proc = subprocess.Popen([CAVA, "-p", CAVA_CONF], stdout=subprocess.PIPE,
-                                    stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
-            running_n, running_src, buf, last_data = want_n, want_src, b"", time.monotonic()
-        if not proc:
-            time.sleep(0.2)
-            continue
-        # A single stream goes quiet (no frames at all) when it pauses, so wait with a timeout
-        # instead of blocking; after half a second without frames the bars drop to zero.
-        r, _, _ = select.select([proc.stdout], [], [], 0.2)
-        if not r:
-            if time.monotonic() - last_data > 0.5:
-                with _lock:
-                    _bars = ("[" + ",".join(["0"] * running_n) + "]").encode()
-            continue
-        chunk = os.read(proc.stdout.fileno(), 65536)
+# One analyzer per active analysis profile. Legacy clients need no widget ID.
+_profiles = {}
+_clients = {}
+_profile_lock = threading.Lock()
+_IDLE = 3.0
+
+
+def _profile_request(query):
+    params = urllib.parse.parse_qs(query)
+    def number(name, default, low, high):
+        value = params.get(name, [""])[0]
+        return max(low, min(high, int(value))) if re.fullmatch(r"[0-9]{1,6}", value) else default
+    n = number("n", 32, 2, 256)
+    mode = "selected" if params.get("src") == ["selected"] else "all"
+    key = (n, mode, number("sens", 0, 0, 1000))
+    client = params.get("id", [""])[0]
+    if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", client):
+        client = key
+    with _profile_lock:
+        previous = _clients.get(client)
+        if not previous and len(_clients) >= 128:
+            return 503, b"[]"
+        if key not in _profiles and len(_profiles) >= 16:
+            return 503, b"[]"
+        if previous and previous[0] != key:
+            _profiles[previous[0]].clients.discard(client)
+        if key not in _profiles:
+            _profiles[key] = Spectrum(key)
+        profile = _profiles[key]
+        profile.clients.add(client)
+        _clients[client] = (key, time.monotonic())
+        return 200, profile.frame
+
+
+def _selected_active():
+    with _profile_lock:
+        return any(key[1] == "selected" for key, at in _clients.values())
+
+
+class Spectrum:
+    def __init__(self, key):
+        self.n, self.mode, self.sens = key
+        self.path = f"{CAVA_CONF}.{self.mode}-{self.n}-{self.sens}"
+        self.clients = set()
+        self.silence = self.frame = json.dumps([0] * self.n).encode()
+        self.proc = None
+        self.retry = 0
+
+    def stop(self):
+        if self.proc:
+            self.proc.kill()
+            self.proc.wait()
+            self.proc.stdout.close()
+            self.proc = None
+        self.frame = self.silence
+        try:
+            os.unlink(self.path)
+        except FileNotFoundError:
+            pass
+
+    def update(self, now):
+        target = _bars_target["source"] if self.mode == "selected" else "auto"
+        if self.proc and (self.proc.poll() is not None or self.source != target):
+            self.stop()
+        if not self.proc and now >= self.retry:
+            self.retry = now + 0.5
+            self.source, self.buffer, self.last = target, b"", now
+            cava_conf(self.n, target, self.path, self.sens)
+            self.proc = subprocess.Popen([CAVA, "-p", self.path], stdout=subprocess.PIPE,
+                                         stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+        if self.proc and now - self.last > 0.5:
+            self.frame = self.silence
+
+    def read(self):
+        chunk = os.read(self.proc.stdout.fileno(), 65536)
         if not chunk:
-            continue
-        last_data = time.monotonic()
-        buf += chunk
-        *frames, buf = buf.split(b"\n")    # one frame per line, at 60 fps; keep the newest
-        frames = [f for f in frames if f.strip()]
+            self.stop()
+            return
+        *frames, self.buffer = (self.buffer + chunk).split(b"\n")
         if not frames:
-            continue
-        vals = frames[-1].decode(errors="ignore").strip().rstrip(";")
-        with _lock:
-            _bars = ("[" + vals.replace(";", ",") + "]").encode()
+            return
+        values = frames[-1].strip().rstrip(b";").split(b";")
+        if values and all(v.isdigit() and len(v) <= 5 for v in values):
+            # Stereo CAVA requires even counts; resample back to the requested width.
+            self.frame = json.dumps([int(values[i * len(values) // self.n]) for i in range(self.n)]).encode()
+            self.last = time.monotonic()
+
+
+def bars_worker():
+    while True:
+        now = time.monotonic()
+        with _profile_lock:
+            for client, (key, at) in list(_clients.items()):
+                if now - at > _IDLE:
+                    del _clients[client]
+                    _profiles[key].clients.discard(client)
+            stale = [_profiles.pop(k) for k in list(_profiles) if not _profiles[k].clients]
+            active = list(_profiles.values())
+        for profile in stale:
+            profile.stop()
+        readers = {}
+        for profile in active:
+            try:
+                profile.update(now)
+                if profile.proc:
+                    readers[profile.proc.stdout] = profile
+            except OSError:
+                profile.stop()
+        ready, _, _ = select.select(list(readers), [], [], 0.08)
+        for pipe in ready:
+            readers[pipe].read()
 
 
 # Which PipeWire stream belongs to the playback selected in Miku Player? Browser tabs are
@@ -499,7 +574,7 @@ def media_format(title):
 
 def target_worker():
     while True:
-        busy = _bars_want["src"] == "selected" and time.monotonic() - _bars_want["at"] <= 3
+        busy = _selected_active()
         if busy:
             try:
                 _bars_target["source"] = _resolve_target()
@@ -734,7 +809,9 @@ def audio_state():
                      # what the output is configured to (by any rule, yours or ours): a fixed rate
                      # (0 = follows the playback) and a fixed format ("" = PipeWire's choice)
                      "fixed_rate": int(p.get("audio.rate") or 0), "fixed_format": p.get("audio.format") or "",
-                     "managed": name in conf})
+                     # the rule only reaches outputs made by WirePlumber's ALSA monitor: not Bluetooth
+                     # (its codec decides), network or virtual outputs
+                     "tunable": bool(p.get("api.alsa.path")), "managed": name in conf})
     return {"outputs": outs, "applying": _audio_lock.locked()}
 
 
@@ -764,7 +841,7 @@ def _write_audio_rules(conf):
 def audio_configure(name, rate, fmt):
     """rate: "auto" (follow the playback), a number, or None (leave it); fmt: a PipeWire format or None."""
     out = next((o for o in audio_state()["outputs"] if o["name"] == name), None)
-    if not out:
+    if not out or not out["tunable"]:
         return False
     if rate not in (None, "auto") and (not isinstance(rate, int) or rate not in out["rates"]):
         return False
@@ -826,17 +903,11 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/bars"):
-            m = re.search(r"[?&]n=(\d+)", self.path)
-            _bars_want["n"] = max(2, min(256, int(m.group(1)))) if m else (_bars_want["n"] or 32)
-            _bars_want["at"] = time.monotonic()
-            _bars_want["src"] = "selected" if re.search(r"[?&]src=selected\b", self.path) else "all"
-            with _lock:
-                body = _bars
-            self._send(200, body)
+            self._send(*_profile_request(self.path.partition("?")[2]))
             return
         if self.path.startswith("/media/selected"):
             self._send(200, json.dumps(dict(_selected, stream=_bars_target["source"],
-                                            bars=_bars_want["src"])).encode())
+                                            bars="selected" if _selected_active() else "all")).encode())
             return
         if self.path.startswith("/media/format"):
             m = re.search(r"[?&]title=([^&]*)", self.path)
@@ -863,6 +934,9 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(min(n, 65536)) if n else b""
+        if self.headers.get("X-Miku") != "1":      # see the note at the top
+            self._send(403, b'{"ok": false, "error": "missing X-Miku header"}')
+            return
         if self.path == "/media/select":
             try:
                 d = json.loads(raw or b"{}")
@@ -873,11 +947,6 @@ class Handler(BaseHTTPRequestHandler):
                 self._send(400, b'{"ok": false}')
             return
         if self.path.startswith("/audio/"):
-            # Changes need the X-Miku header: the widgets send it, while a web page in a browser
-            # can't add it to a request to this PC (so a site can't turn the volume up).
-            if self.headers.get("X-Miku") != "1":
-                self._send(403, b'{"ok": false, "error": "missing X-Miku header"}')
-                return
             try:
                 d = json.loads(raw or b"{}")
             except ValueError:

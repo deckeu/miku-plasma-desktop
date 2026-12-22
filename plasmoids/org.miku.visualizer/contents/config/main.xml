@@ -6,6 +6,7 @@
   <group name="General">
     <entry name="bars" type="Int"><default>0</default></entry>
     <entry name="audioSource" type="String"><default>all</default></entry>
+    <entry name="sensitivity" type="Int"><default>0</default></entry>
     <entry name="interval" type="Int"><default>16</default></entry>
     <entry name="smoothing" type="Int"><default>25</default></entry>
     <entry name="showSticker" type="Bool"><default>true</default></entry>

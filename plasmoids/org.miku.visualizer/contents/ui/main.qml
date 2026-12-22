@@ -26,6 +26,8 @@ PlasmoidItem {
     Plasmoid.backgroundHints: PlasmaCore.Types.NoBackground | PlasmaCore.Types.ConfigurableBackground
     preferredRepresentation: fullRepresentation
 
+    // Applet numbers can coincide on the desktop and LCD shell.
+    readonly property string feedId: Date.now().toString(36) + "-" + Math.random().toString(36).slice(2)
     property bool busy: false
     function poll() {
         if (busy) return
@@ -35,15 +37,25 @@ PlasmoidItem {
             if (x.readyState !== XMLHttpRequest.DONE) return
             busy = false
             if (x.status !== 200) return
-            try { root.values = JSON.parse(x.responseText); glide.running = true } catch (e) {}
+            try { root.values = JSON.parse(x.responseText); if (root.unsettled()) glide.running = true } catch (e) {}
         }
-        x.open("GET", api + "/bars?n=" + barCount + (Plasmoid.configuration.audioSource === "selected" ? "&src=selected" : ""))
+        x.open("GET", api + "/bars?n=" + barCount + "&id=" + feedId
+               + "&sens=" + (Plasmoid.configuration.sensitivity || 0)
+               + (Plasmoid.configuration.audioSource === "selected" ? "&src=selected" : ""))
         x.send()
     }
     Timer {
         interval: Math.max(8, Plasmoid.configuration.interval)
         running: true; repeat: true; triggeredOnStart: true
         onTriggered: root.poll()
+    }
+
+    // Is anything left to draw? Unchanged bars (silence) must not repaint the screen: the cooler
+    // display's encoder then sleeps until the first new bar, and reacts to it at once.
+    function unsettled() {
+        if (values.length !== shown.length) return true
+        for (var i = 0; i < values.length; i++) if (values[i] !== shown[i]) return true
+        return false
     }
 
     // cava gives 60 frames/s; the screen may refresh faster (240 Hz here). Each refresh moves the

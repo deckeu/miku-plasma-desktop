@@ -6,6 +6,7 @@ import org.kde.kcmutils as KCM
 KCM.SimpleKCM {
     property alias cfg_bars: barsSpin.value
     property string cfg_audioSource
+    property alias cfg_sensitivity: sensitivitySpin.value
     property alias cfg_interval: intervalSpin.value
     property alias cfg_colors: colorsField.text
     property alias cfg_barOpacity: barOpacitySlider.value
@@ -34,6 +35,13 @@ KCM.SimpleKCM {
             from: 0; to: 256; editable: true
             textFromValue: function (v) { return v === 0 ? i18n("Auto (fit width)") : String(v) }
             valueFromText: function (t) { var n = parseInt(t); return isNaN(n) ? 0 : n }
+        }
+        QQC2.SpinBox {
+            id: sensitivitySpin
+            Kirigami.FormData.label: i18n("CAVA sensitivity (%):")
+            from: 0; to: 1000; editable: true
+            textFromValue: function (v) { return v === 0 ? i18n("Use CAVA default") : String(v) }
+            valueFromText: function (t) { return parseInt(t) || 0 }
         }
         QQC2.SpinBox {
             id: intervalSpin

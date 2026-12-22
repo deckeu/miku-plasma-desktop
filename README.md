@@ -22,12 +22,14 @@ Plasma widgets can't read system files, listen to audio or run long commands the
 | `GET /media/playing` | whether music is playing on any player right now (music wins over a video playing at the same time) |
 | `POST /media/select`, `GET /media/selected` | the playback shown in Miku Player (chosen automatically or with its ‹ 1/3 › arrows), so Miku Visualizer follows the same one |
 | `GET /media/format?title=…` | the sample rate that playback's app hands to the sound system, read from its PipeWire stream (operating-system information only) |
-| `GET /bars?n=N[&src=selected]` | the latest cava frame (N bars, 0–1000), of all sound output or, with `src=selected`, only of the playback selected in Miku Player (that app or browser tab alone, via PipeWire; all output if it can't be matched). cava runs only while a visualizer is asking, and stops 3 s after the last request |
+| `GET /bars?n=N[&src=selected][&sens=P][&id=W]` | the latest cava frame (N bars, 0–1000), of all sound output or, with `src=selected`, only of the playback selected in Miku Player (that app or browser tab alone, via PipeWire; all output if it can't be matched). `sens` is cava's sensitivity in %, `id` tells widgets apart. Visualizers asking for the same bars share one cava, different ones each get their own; it stops 3 s after the last request |
 | `POST /pump/pct/<n>`, `POST /pump/auto` | set the AIO pump speed (never below 50 %) or hand it back to the BIOS curve |
 | `GET /audio` | every sound output: volume, mute, the rate and format it runs at, what it's set to, and the rates and formats its hardware accepts |
-| `POST /audio/volume`, `POST /audio/config` | set an output's volume or mute; set its sample rate (or AUTO) and bit depth. Both need the `X-Miku: 1` header, which a web page can't send, so a site in your browser can't change your audio |
+| `POST /audio/volume`, `POST /audio/config` | set an output's volume or mute; set its sample rate (or AUTO) and bit depth. |
 
-It only listens on localhost. All Miku Gauges share one data feed (`contents/code/feed.js`, a QML `.pragma library`, loaded once per Plasma shell). However many gauges you add to the desktop and panel, the service gets one `/state` request per refresh.
+It only listens on localhost, and every `POST` needs the `X-Miku: 1` header, which a web page can't send: a site open in your browser can't change your pump speed, playback or audio.
+
+All Miku Gauges share one data feed (`contents/code/feed.js`, a QML `.pragma library`, loaded once per Plasma shell). However many gauges you add to the desktop and panel, the service gets one `/state` request per refresh.
 
 ## Requirements
 
@@ -71,6 +73,8 @@ Knobs and a selector for one sound output (the default one, or another picked wi
 
 Drag a knob up or down (or sideways), or scroll on it. Rate and bit depth are applied 1.5 s after you stop turning, as a WirePlumber rule in `~/.config/wireplumber/wireplumber.conf.d/95-miku-audio.conf`. It comes after your own rules, so it wins, and WirePlumber restarts to load it: **the sound pauses for about a second**. Delete that file and restart WirePlumber (`systemctl --user restart wireplumber`) to go back to your own settings.
 
+Bluetooth, network and virtual outputs show only the volume knob: their rate and format aren't set by this kind of rule.
+
 What a setting really does depends on the device: it shows the rates and formats the hardware reports, and below each knob, what it's running at now.
 
 ### Fan gauges
@@ -104,7 +108,7 @@ With a VPN, traffic is counted twice: once inside the tunnel and once as the enc
 Right-click a widget → **Configure…**
 
 - **Miku Gauge:** what it shows (download, upload, pump or a fan), the pump's or fan's header, what to count (all traffic, or internet only once set up), "full at" (Mb/s), "empty below" (kb/s), log or linear scale, refresh interval (default 33 ms). On the desktop, it can also show a **dancing sticker** on its left or right (your choice). For download/upload the sticker appears above a set speed (default 5 Mb/s); for the pump, above a set pump % (default: always), dances faster as the gauge fills (10 % → 200 % speed), and changes every 60–240 s. It uses the same sticker folder as Miku Player. Its opacity and brightness can be adjusted.
-- **Miku Visualizer:** what to visualize (all sound output, or only the playback selected in Miku Player), number of bars (auto fits the width), refresh interval, glide (lower is snappier, higher is softer), gradient colours, bar opacity, and a **dancing sticker** behind the bars. The sticker is full height and keeps its proportions, shows during playback (or, if you choose, only when music is playing), follows the playback speed, and changes every 60–240 s. Its opacity and brightness can be adjusted.
+- **Miku Visualizer:** what to visualize (all sound output, or only the playback selected in Miku Player), number of bars (auto fits the width), CAVA sensitivity (0 uses your cava setting), refresh interval, glide (lower is snappier, higher is softer), gradient colours, bar opacity, and a **dancing sticker** behind the bars. The sticker is full height and keeps its proportions, shows during playback (or, if you choose, only when music is playing), follows the playback speed, and changes every 60–240 s. Its opacity and brightness can be adjusted.
 - **Miku Player:** box title, sticker folder, stickers on or off, sticker opacity and brightness. With several playbacks, the ‹ 1/3 › arrows switch between them (click the counter to go back to automatic)
 - **Miku Fetch:** greeting text, colour swatches on or off
 - **Miku Audio:** which output it controls (the default one, or a specific one), title, how long to wait after turning a knob before applying rate or bit depth
