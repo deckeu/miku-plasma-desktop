@@ -8,7 +8,6 @@ import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.private.mpris as Mpris
 import org.kde.kirigami as Kirigami
-import org.kde.plasma.plasma5support as P5Support
 
 PlasmoidItem {
     id: root
@@ -122,28 +121,9 @@ PlasmoidItem {
     readonly property string songKey: hasPlayer ? (info.track + "\u0001" + info.artist) : ""
 
     // ---- source: which service or app is playing ----
-    // Plasma's player object has no page URL, so the widget asks D-Bus for every player's
+    // Plasma's player object has no page URL, so the widget asks miku-gauged for every player's
     // metadata (title + URL) when the song changes and matches it by title. The URL tells
     // YouTube from Apple Music in a browser; without one, the app's own name is shown.
-    P5Support.DataSource {
-        id: busReader
-        engine: "executable"
-        connectedSources: []
-        onNewData: (src, data) => {
-            disconnectSource(src)
-            var list = [], lines = String(data["stdout"] || "").split("\n")
-            for (var i = 0; i < lines.length; i++) {
-                try {
-                    var m = JSON.parse(lines[i]).data
-                    var g = function (k) { return m[k] ? m[k].data : "" }
-                    var ar = g("xesam:artist")
-                    list.push({ title: String(g("xesam:title") || ""), url: String(g("xesam:url") || ""),
-                                artist: Array.isArray(ar) ? ar.join(", ") : String(ar || "") })
-                } catch (e) {}
-            }
-            root.busEntries = list
-        }
-    }
     property var busEntries: []
     // The page address of a player, found by its title (browser titles may carry extras).
     function urlOf(c) {
@@ -170,9 +150,22 @@ PlasmoidItem {
         return player
     }
     readonly property url artUrl: !hasPlayer ? "" : (player.artUrl && player.artUrl.toString() !== "" ? player.artUrl : (info.artUrl || ""))
+    // Asked through miku-gauged, not Plasma's "executable" engine: that one keeps every command it
+    // was ever given and froze the whole desktop for longer and longer (100+ ms after 4 hours).
+    property bool readingSource: false
+    property string busText: ""
     function readSource() {
-        busReader.connectSource("for n in $(busctl --user list --no-legend 2>/dev/null | awk '{print $1}' | grep '^org.mpris.MediaPlayer2\\.'); do "
-            + "busctl --user -j get-property \"$n\" /org/mpris/MediaPlayer2 org.mpris.MediaPlayer2.Player Metadata 2>/dev/null; echo; done # " + Date.now())
+        if (readingSource) return
+        readingSource = true
+        var x = new XMLHttpRequest()
+        x.onreadystatechange = function () {
+            if (x.readyState !== XMLHttpRequest.DONE) return
+            root.readingSource = false
+            if (x.status !== 200 || x.responseText === root.busText) return
+            try { root.busEntries = JSON.parse(x.responseText); root.busText = x.responseText } catch (e) {}
+        }
+        x.open("GET", "http://127.0.0.1:47811/media/players")
+        x.send()
     }
     Timer { id: sourceDelay; interval: 600; onTriggered: root.readSource() }   // let the metadata settle first
     Timer { interval: 3000; repeat: true; running: root.hasPlayer; onTriggered: { root.readSource(); root.readFormat() } }

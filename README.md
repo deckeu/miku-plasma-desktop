@@ -19,6 +19,7 @@ Plasma widgets can't read system files, listen to audio or run long commands the
 | `GET /state` | download/upload bits/s over a 1 s window (default-route interface), pump state; sampled every 33 ms |
 | `GET /fetch` | system info from `fastfetch --format json`, refreshed every 10 s; labels and icons come from your `~/.config/fastfetch/config.jsonc` |
 | `GET /media?title=…` | whether that track is a song or a video: music services by address, YouTube by the video's own category (one request to youtube.com per video, cached), else clues in the title and channel |
+| `GET /media/players` | title, artist and page address of every media player, so Miku Player can name the service that is playing |
 | `GET /media/playing` | whether music is playing on any player right now (music wins over a video playing at the same time) |
 | `POST /media/select`, `GET /media/selected` | the playback shown in Miku Player (chosen automatically or with its ‹ 1/3 › arrows), so Miku Visualizer follows the same one |
 | `GET /media/format?title=…` | the sample rate that playback's app hands to the sound system, read from its PipeWire stream (operating-system information only) |

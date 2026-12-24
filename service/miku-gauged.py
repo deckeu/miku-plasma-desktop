@@ -913,6 +913,9 @@ class Handler(BaseHTTPRequestHandler):
             m = re.search(r"[?&]title=([^&]*)", self.path)
             self._send(200, json.dumps(media_format(urllib.parse.unquote(m.group(1)) if m else "")).encode())
             return
+        if self.path.startswith("/media/players"):
+            self._send(200, json.dumps([{k: p[k] for k in ("title", "url", "artist")} for p in _players()]).encode())
+            return
         if self.path.startswith("/media/playing"):
             self._send(200, json.dumps(media_playing()).encode())
             return
